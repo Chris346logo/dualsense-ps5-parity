@@ -167,7 +167,7 @@ Research and testing:
 
 - **DS5Dongle**: its measurement of how the DualSense samples its actuators,
   which sets the haptics' 1.5 kHz limit.
-- **PB07#3353**: made the PS5 recordings (haptics and controller state) on
+- **@PB07#3353**: made the PS5 recordings (haptics and controller state) on
   a jailbroken PS5 (etaHEN) that the patch was checked against. The rest of
   the PS5 reference data came from the PS5 build of the game.
 - **LarpCity**: its DualSense support was compared against during testing.
