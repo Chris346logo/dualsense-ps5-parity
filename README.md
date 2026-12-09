@@ -145,9 +145,32 @@ haptics to a WAV file.
 
 ## Credits and license
 
-- **[VIctory](https://github.com/Marvisak/VIctory)**, the compatibility layer
-  LARP is a modified version of.
-- **CNF's LARP**, the fork this patch is built on.
+Code this patch is built on or includes:
+
+- **[VIctory](https://github.com/Marvisak/VIctory)**: the compatibility layer
+  that LARP is a modified version of.
+- **CNF's LARP**: the fork this patch is built on. CNF has not published it on
+  GitHub; it is distributed as release packages (the program and its source),
+  and this patch targets the build from commit `67a25de`.
+- **[Darner](https://github.com/tyr0nsur/Darner)** (GPL-3.0-or-later): the
+  PlayStation button icon code (the icon font and the icon movie hook) comes
+  from Darner.
+- **larp-linux**: the Update 14 Linux port of LARP, whose prompt code the icon
+  support was ported from.
+
+Used at runtime, not included:
+
+- **[SDL3](https://github.com/libsdl-org/SDL)**: LARP's pad library. The
+  DualSense reports go through SDL's own DualSense driver.
+
+Research and testing:
+
+- **DS5Dongle**: its measurement of how the DualSense samples its actuators,
+  which sets the haptics' 1.5 kHz limit.
+- The PS5 reference data came from recordings made on a jailbroken PS5
+  (etaHEN) and from the PS5 build of the game.
+- **LarpCity**: its DualSense support was compared against during testing.
+- **Garlic Saves**: the tool used to extract decrypted PS5 saves.
 
 Licensed under the **GNU General Public License v3.0 or later**, as LARP is.
 See [LICENSE](LICENSE).
