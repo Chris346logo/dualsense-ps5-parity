@@ -1,0 +1,153 @@
+# DualSense PS5 Parity for LARP
+
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+
+**DualSense PS5 Parity** is a patch for the CNF fork of LARP that makes a
+DualSense behave in GTA VI exactly as it does on a PS5: adaptive triggers,
+haptics, rumble, the light bar and the touchpad. It also adds PS5 save support
+and PlayStation button icons.
+
+**This is not a performance mod.** It changes nothing about rendering, frame
+rate or graphics. It only changes how the controller behaves, plus PS5 saves.
+
+**This repository contains no game files, code or assets.** You need your own
+copy of the game. It is not affiliated with or endorsed by the game's
+developer or publisher, or by Sony.
+
+---
+
+## Features
+
+### DualSense
+
+| Feature | What you get |
+|---|---|
+| **Adaptive triggers** | The PS5 build's own trigger effects. All 26 effects captured from a real PS5 match byte for byte |
+| **R2 throttle notch** | The bump at 70% of R2 in cars, ported from the PS5 build's vehicle code |
+| **Haptics** | The PS5's haptics at the PS5's gain, using the PS5 build's engine and vehicle haptic settings, band-limited as the PS5 sends them |
+| **Rumble** | The PS5's motor levels: sparse in cars, spikes in crashes, none on guns |
+| **Light bar** | Off until the game sets it (police pursuit), with only the player 1 LED lit |
+| **Touchpad / Create** | Clicking the touchpad opens the map; Create does nothing in game |
+| **Button icons** | PlayStation button prompts in game |
+
+### Saves
+
+| Feature | What you get |
+|---|---|
+| **PS5 saves** | Decrypted PS5 saves (for example, extracted with Garlic Saves) show up under Load Game. A drag-and-drop converter is included |
+
+Everything was checked against the PS5 build's code and recordings from a
+jailbroken PS5, not tuned by feel.
+
+---
+
+## How it compares
+
+| Function | PS5 | This patch | Stock CNF |
+|---|---|---|---|
+| Trigger effects | Game's effects | Same (26/26 byte-exact) | None |
+| R2 notch in cars | Yes | Yes | No |
+| Haptics | PS5 gain and settings | Same | None |
+| Rumble | PS5 motor split | Same | Xbox motor split |
+| Light bar | Off until the game sets it | Same | Blue |
+| Touchpad click | Map | Map | Nothing |
+| Create button | Console only | Nothing in game | Map |
+| Button icons | PlayStation | PlayStation | Xbox |
+
+### Not done yet
+
+- **Controller speaker:** the PS5 version plays some sounds through the
+  controller's speaker. This patch doesn't yet.
+- **Bluetooth:** untested. The haptics play through the controller's USB
+  audio, so use a cable.
+
+---
+
+## Requirements
+
+- The CNF release of LARP, both the source (`src.zip`) and the program
+  (`larp.zip`) from the same release. Made for commit `67a25de`.
+- GTA VI "Xbox Series master" (exe hash `b99f876b…`), your own copy.
+- A DualSense or DualSense Edge, connected by USB.
+- Visual Studio Build Tools (C++) and Rust, to build. Node.js, for the save
+  converter.
+
+Tested with a DualSense Edge over USB.
+
+---
+
+## Download
+
+Get the zip from the [Releases](../../releases) page. It holds:
+
+| File | What it is | VirusTotal |
+|---|---|---|
+| `patch-source-files.zip` | The changed source files; copy them over the CNF source | [Scan](https://www.virustotal.com/gui/file/54190bca9895017290781e6e774c1855fd6065dc35fdad02ba1e3ea58d9fd9a2?nocache=1) |
+| `ps5-save-converter.zip` | Turns a decrypted PS5 save into a LARP save slot | [Scan](https://www.virustotal.com/gui/file/2ce54f707f562c7cb30801903b224ac8281e4afa598e863b6696cc0725f7517b?nocache=1) |
+
+SHA-256:
+
+```
+54190bca9895017290781e6e774c1855fd6065dc35fdad02ba1e3ea58d9fd9a2  patch-source-files.zip
+2ce54f707f562c7cb30801903b224ac8281e4afa598e863b6696cc0725f7517b  ps5-save-converter.zip
+```
+
+The same files are in this repository as plain source:
+[`source-files/`](source-files) and [`ps5-save-converter/`](ps5-save-converter).
+
+---
+
+## Setup
+
+The full one-time setup (build tools, building, launcher settings, Windows
+sound, PS5 saves and troubleshooting) is in **[docs/SETUP.md](docs/SETUP.md)**.
+
+In short:
+
+1. Copy everything in `source-files\` into the CNF source folder, replacing files.
+2. Build with `cargo build --release -p larp`.
+3. Copy `target\release\larp.exe` over `bin\larp.exe` in the CNF folder.
+4. In `bin\launch.ps1`, under `$env:LARP_FRAME_RATE = $opt['frame_rate']`, add:
+
+   ```
+   $env:LARP_PATCH = "0x28d0d60=31c0c3:ffc9f7c1"
+   $env:LARP_PROMPTS = "playstation"
+   ```
+
+5. Set the controller's sound device ("Speakers (DualSense …)") to 100% in
+   Windows, and keep your normal speakers as the default output.
+6. Plug the DualSense in by USB and launch.
+
+The DualSense features turn on by themselves whenever a DualSense is connected.
+
+---
+
+## For developers
+
+The patch is a set of whole files, not a diff. What each part changes:
+
+| Area | Files |
+|---|---|
+| PS5 saves (`LARP_PATCH`) and the launch hooks | `apps/larp/src/run.rs` |
+| PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-loader/src/{lib,windows}.rs` |
+| DualSense module | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, trigger, notch, rumble, vehicle, watch) |
+| DualSense hookup | `crates/larp-hle/Cargo.toml`, `crates/larp-hle/src/modules/{gameinput,d3d12x,kernel,lifecycle}.rs`, `crates/larp-hle/src/modules/gameinput/sdl.rs` |
+| Lock file | `Cargo.lock` |
+
+The DualSense module goes through SDL, which LARP already uses for pads. Each
+file's doc comments name the game addresses it hooks and what the PS5 build
+does there. The module has offline tests, including all 26 PS5 trigger
+captures. Two environment variables help with bug reports: `LARP_DS_LOG=1`
+logs what is sent to the controller, and `LARP_DS_RECORD=1` records the
+haptics to a WAV file.
+
+---
+
+## Credits and license
+
+- **[VIctory](https://github.com/Marvisak/VIctory)**, the compatibility layer
+  LARP is a modified version of.
+- **CNF's LARP**, the fork this patch is built on.
+
+Licensed under the **GNU General Public License v3.0 or later**, as LARP is.
+See [LICENSE](LICENSE).
