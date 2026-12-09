@@ -155,8 +155,8 @@ Code this patch is built on or includes:
 - **[Darner](https://github.com/tyr0nsur/Darner)** (GPL-3.0-or-later): the
   PlayStation button icon code (the icon font and the icon movie hook) comes
   from Darner.
-- **larp-linux**: the Update 14 Linux port of LARP, whose prompt code the icon
-  support was ported from.
+- **@elabi666#0595's Linux port of LARP**: the icon support was ported from
+  its prompt code.
 
 Used at runtime, not included:
 
