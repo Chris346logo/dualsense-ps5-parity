@@ -1,0 +1,23 @@
+[package]
+name = "vi-save-transfer"
+version = "1.0.0"
+edition = "2021"
+description = "GTA VI save transfer between decrypted PS5 saves and LARP (CNF)"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "x11"] }
+rfd = "0.15"
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[build-dependencies]
+embed-resource = "3"

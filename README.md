@@ -34,10 +34,28 @@ developer or publisher, or by Sony.
 
 | Feature | What you get |
 |---|---|
-| **PS5 saves** | Decrypted PS5 saves (for example, extracted with Garlic Saves) show up under Load Game. A drag-and-drop converter is included |
+| **PS5 saves** | Decrypted PS5 saves (for example, extracted with Garlic Saves) show up under Load Game. Moved with **VI Save Transfer**, a small Windows app included in the release |
 
 Everything was checked against the PS5 build's code and recordings from a
 jailbroken PS5, not tuned by feel.
+
+### VI Save Transfer
+
+<img src="vi-save-transfer/assets/icon.png" width="96" align="right">
+
+A small Windows app (one exe, nothing to install) for moving saves:
+
+- **PS5 to LARP:** lists your decrypted PS5 saves; tick one or more and convert
+  them into LARP save slots.
+- **LARP to PS5:** turns LARP slots into decrypted PS5 save folders, laid out as
+  GarlicTransfer's, for it to encrypt and upload. Slots the game itself has
+  saved are stored with the game's encryption and can't be converted yet.
+- **Options:** the CNF save folder, the decrypted PS5 saves folder and both
+  output folders, kept between runs.
+- Each save keeps its number when it is free, otherwise it gets the lowest free
+  one; nothing is ever overwritten.
+
+LARP to PS5 is new: try one save first and keep a backup of your PS5 saves.
 
 ---
 
@@ -69,8 +87,7 @@ jailbroken PS5, not tuned by feel.
   (`larp.zip`) from the same release. Made for commit `67a25de`.
 - GTA VI "Xbox Series master" (exe hash `b99f876b…`), your own copy.
 - A DualSense or DualSense Edge, connected by USB.
-- Visual Studio Build Tools (C++) and Rust, to build. Node.js, for the save
-  converter.
+- Visual Studio Build Tools (C++) and Rust, to build.
 
 Tested with a DualSense Edge over USB.
 
@@ -83,17 +100,16 @@ Get the zip from the [Releases](../../releases) page. It holds:
 | File | What it is | VirusTotal |
 |---|---|---|
 | `patch-source-files.zip` | The changed source files; copy them over the CNF source | [Scan](https://www.virustotal.com/gui/file/54190bca9895017290781e6e774c1855fd6065dc35fdad02ba1e3ea58d9fd9a2?nocache=1) |
-| `ps5-save-converter.zip` | Turns a decrypted PS5 save into a LARP save slot | [Scan](https://www.virustotal.com/gui/file/2ce54f707f562c7cb30801903b224ac8281e4afa598e863b6696cc0725f7517b?nocache=1) |
+| `VI-Save-Transfer.zip` | The save transfer app (exe, README, source) | Scan link coming |
 
 SHA-256:
 
 ```
 54190bca9895017290781e6e774c1855fd6065dc35fdad02ba1e3ea58d9fd9a2  patch-source-files.zip
-2ce54f707f562c7cb30801903b224ac8281e4afa598e863b6696cc0725f7517b  ps5-save-converter.zip
 ```
 
 The same files are in this repository as plain source:
-[`source-files/`](source-files) and [`ps5-save-converter/`](ps5-save-converter).
+[`source-files/`](source-files) and [`vi-save-transfer/`](vi-save-transfer) (build it with `cargo build --release`).
 
 ---
 

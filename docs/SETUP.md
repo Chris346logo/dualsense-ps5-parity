@@ -27,7 +27,7 @@ through the controller's USB audio, so use a cable.
 ```
 README.md               this file
 source-files\           the changed source files; copy them over the CNF source
-ps5-save-converter\     turns a decrypted PS5 save into a LARP save slot
+VI Save Transfer\       the save transfer app (PS5 saves to LARP and back)
 ```
 
 ---
@@ -41,14 +41,11 @@ ps5-save-converter\     turns a decrypted PS5 save into a LARP save slot
    In the installer, tick **"Desktop development with C++"**, install, then reboot.
 2. **Rust.** Download `rustup-init.exe` from https://rustup.rs, run it, and press
    Enter to accept the defaults. The source pins the Rust version it needs.
-3. **Node.js** (only for the PS5 save converter). Get it from https://nodejs.org.
-
 Open a new PowerShell and check that each of these prints a version:
 
 ```
 rustc --version
 cargo --version
-node --version
 ```
 
 ### Step 2: Get CNF
@@ -140,20 +137,20 @@ are running: redo steps 3 and 4.
 1. **Decrypt** your PS5 GTA VI save, for example with Garlic Saves on a jailbroken
    PS5. You need the decrypted folder, such as `sdimg_SAVEDATASARC0002`, which
    contains `chives.dat` and a `SARCxxxx` file.
-2. **Point the converter at your saves folder.** Open
-   `ps5-save-converter\Convert-PS5Save.cmd` in Notepad and change the
-   `LARP_SAVES=` line to your CNF folder:
+2. **Open `VI Save Transfer.exe`** and set the folders under **Options**: the CNF
+   save folder (choosing the CNF folder itself works; it finds the slots), the
+   folder with your decrypted PS5 saves, and the output folders. PS5 to LARP
+   writes into the CNF save folder by default.
 
-   ```
-   <CNF folder>\data\7952987A\saves\0009000000000001\00000000-0000-0000-0000-00007952987a
-   ```
-
-   This folder appears after the game has saved once in LARP.
-3. **Drag the decrypted save folder onto `Convert-PS5Save.cmd`.** It adds the save
-   as a new slot and never overwrites an existing one.
+   The CNF save folder appears after the game has saved once in LARP.
+3. **Go to PS5 to LARP**, tick the saves you want and press **Convert**. Each gets
+   a free slot; existing slots are never overwritten.
 4. **Launch the game** and go to Pause > Load Game. The PS5 save is listed there.
 
-See `ps5-save-converter\README.txt` for details. A save from a different game
+To go the other way, use **LARP to PS5**: it writes decrypted PS5 save folders
+for GarlicTransfer to encrypt and upload. Slots the game itself has saved can't
+be converted yet (the app shows them greyed out). See the app's README.txt for
+details. A save from a different game
 update than your Xbox build will say "Couldn't load".
 
 ---
