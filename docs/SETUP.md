@@ -165,6 +165,13 @@ Add any of these to `launch.ps1` the same way as in step 5:
 | `$env:LARP_PROMPTS = "keys"` | Keyboard key caps instead of PlayStation icons (remove the line for Xbox icons) |
 | `$env:LARP_DS_LOG = "1"` | Writes what is sent to the controller into play.log four times a second (for bug reports) |
 | `$env:LARP_DS_RECORD = "1"` | Records the first six minutes of haptics to `dualsense_haptics.wav` in the CNF folder (for bug reports) |
+| `$env:LARP_DS_SPEED_LIMITER = "0"` | Disable the default-on R2 adaptive speed limiter. |
+| `$env:LARP_DS_SPEED_DIAGNOSTICS = "1"` | Log the target, planar speed and throttle decision to `logs\play.log`. |
+
+Set these options in `bin\launch.ps1` after its environment cleanup. The limiter
+uses the title's current target when it is valid, caps throttle from 70% up to
+88% R2 travel, and commands full throttle at 88% or higher during eligible
+unbraked driving. With no valid target, normal throttle remains available.
 
 ---
 

@@ -23,6 +23,9 @@
 //! the pad's right trigger after its dead zone (pad +0x4c), the trigger the
 //! notch is on.
 
+#[path = "vehicle_speed.rs"]
+mod vehicle_speed;
+
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 /// The producer's call in `0x140d1ab40`, and the producer.
@@ -70,7 +73,10 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     BASE.store(base, Ordering::Release);
     // SAFETY: the caller's; the call is compared first.
     unsafe { larp_loader::call_site(base + CALL_SITE, &CALL, producer as *const () as usize) }
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // SAFETY: the same verified title image is mapped and no title code runs yet.
+    unsafe { vehicle_speed::install(base) };
+    Ok(())
 }
 
 /// Records the pad object the title hands its effect apply.
