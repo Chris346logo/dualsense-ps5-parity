@@ -1,11 +1,13 @@
 //! The save formats and the two conversions.
 //!
 //! - LARP (Xbox) slot: `<saves>\SARCnnnn~<fnv64 of the name>\v<N>\` holding
-//!   `0` (a 0x170-byte `ASAV` header, then the LZ4-compressed `JSAV` body),
-//!   `1` (the container's checksums) and `manifest`.
+//!   `0` (an `ASAV` file: the `JSAV` body as the game stores it, or plain
+//!   LZ4 in slots this tool made, `asav`), `1` (the container's checksums)
+//!   and `manifest`.
 //! - Decrypted PS5 save (as GarlicTransfer writes it): a folder such as
 //!   `sdimg_SAVEDATASARC0002\` holding `SARC0002` (the plain `JSAV` body),
-//!   `chives.dat` (`SLAYER1` record wrapping the game's own `ASAV` file),
+//!   `chives.dat` (`SLAYER1` record wrapping the same save as the game's own
+//!   encrypted `ASAV` file, which GarlicSaves needs to encrypt it),
 //!   `chives.json` and `sce_sys\` (`param.sfo`, `keystone`, `icon0.png`).
 //!
 //! The header checksum, the container checksums and the LZ4 packing are the
@@ -18,7 +20,7 @@ use std::time::SystemTime;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-const HEADER: usize = 0x170;
+pub(crate) const HEADER: usize = 0x170;
 const TEMPLATE_HEADER: &[u8] = include_bytes!("../assets/template_header.bin");
 const TEMPLATE_FILE1: &[u8] = include_bytes!("../assets/template_1.bin");
 
@@ -37,7 +39,7 @@ pub fn joaat(data: &[u8], seed: u32) -> u32 {
     h.wrapping_add(h << 15)
 }
 
-fn header_checksum(hdr: &[u8]) -> u32 {
+pub(crate) fn header_checksum(hdr: &[u8]) -> u32 {
     let mut b = hdr[..HEADER].to_vec();
     b[0x160..0x164].fill(0);
     joaat(&b, 0x4bf6_72ed)
@@ -52,10 +54,10 @@ fn fnv(name: &str) -> String {
     format!("{h:016x}")
 }
 
-fn u32_at(b: &[u8], o: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
 }
-fn put_u32(b: &mut [u8], o: usize, v: u32) {
+pub(crate) fn put_u32(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 
@@ -102,8 +104,14 @@ pub fn allocate(preferred: Option<u32>, used: &mut HashSet<u32>) -> Result<u32> 
     Ok(id)
 }
 
-fn modified(p: &Path) -> Option<SystemTime> {
-    fs::metadata(p).ok()?.modified().ok()
+/// When the game saved it: the header's time (+0x20, Unix seconds), else
+/// the file's modified time (which for decrypted PS5 saves is only when
+/// they were extracted).
+fn saved_at(hdr: Option<&[u8]>, file: &Path) -> Option<SystemTime> {
+    match hdr.map(|h| u32_at(h, 0x20)) {
+        Some(t) if t != 0 => Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(t.into())),
+        _ => fs::metadata(file).ok()?.modified().ok(),
+    }
 }
 
 // ---------------------------------------------------------------- LARP side
@@ -114,9 +122,8 @@ pub struct LarpSlot {
     pub file0: PathBuf,
     pub display: String,
     pub size: u64,
-    pub modified: Option<SystemTime>,
-    /// The game's own encryption (header +0x10 = 0x180): not readable here.
-    pub encrypted: bool,
+    /// When the game saved it.
+    pub saved: Option<SystemTime>,
 }
 
 /// The folder holding the `SARCnnnn~...` slots: the folder itself, or the
@@ -181,9 +188,8 @@ pub fn scan_larp(dir: &Path) -> Vec<LarpSlot> {
         out.push(LarpSlot {
             id,
             size: fs::metadata(&file0).map(|m| m.len()).unwrap_or(0),
-            modified: modified(&file0),
+            saved: saved_at(Some(&hdr), &file0),
             display: if display.is_empty() { slot_name(id) } else { display },
-            encrypted: u32_at(&hdr, 0x10) != 0,
             file0,
         });
     }
@@ -264,7 +270,8 @@ pub struct Ps5Save {
     pub body: PathBuf,
     pub display: String,
     pub size: u64,
-    pub modified: Option<SystemTime>,
+    /// When the game saved it.
+    pub saved: Option<SystemTime>,
 }
 
 fn is_jsav(p: &Path) -> bool {
@@ -289,18 +296,21 @@ fn find_body(folder: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The game's `ASAV` header in a PS5 save's `chives.dat`.
+fn ps5_header(folder: &Path) -> Option<Vec<u8>> {
+    let mut head = vec![0u8; 0x400];
+    let mut f = fs::File::open(folder.join("chives.dat")).ok()?;
+    let n = std::io::Read::read(&mut f, &mut head).ok()?;
+    head.truncate(n);
+    let at = head.windows(4).position(|w| w == b"ASAV")?;
+    head.get(at..at + HEADER).map(<[u8]>::to_vec)
+}
+
 /// The save's name from `chives.dat` (its `ASAV` header), else `param.sfo`'s
 /// subtitle.
-fn ps5_display(folder: &Path) -> Option<String> {
-    if let Ok(raw) = fs::read(folder.join("chives.dat")) {
-        if let Some(at) = raw.windows(4).position(|w| w == b"ASAV") {
-            if raw.len() >= at + HEADER {
-                let n = utf16_name(&raw[at + 0x28..at + 0x128]);
-                if !n.is_empty() {
-                    return Some(n);
-                }
-            }
-        }
+fn ps5_display(folder: &Path, hdr: Option<&[u8]>) -> Option<String> {
+    if let Some(n) = hdr.map(|h| utf16_name(&h[0x28..0x128])).filter(|n| !n.is_empty()) {
+        return Some(n);
     }
     let sfo = fs::read(folder.join("sce_sys").join("param.sfo")).ok()?;
     sfo_get(&sfo, "SUBTITLE").filter(|s| !s.is_empty())
@@ -333,11 +343,12 @@ pub fn scan_ps5(dir: &Path) -> Vec<Ps5Save> {
         }
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let id = sarc_id(&name(&body)).or_else(|| sarc_id(&name(&f)));
+        let hdr = ps5_header(&f);
         out.push(Ps5Save {
             id,
-            display: ps5_display(&f).unwrap_or_else(|| name(&f)),
+            display: ps5_display(&f, hdr.as_deref()).unwrap_or_else(|| name(&f)),
             size: fs::metadata(&body).map(|m| m.len()).unwrap_or(0),
-            modified: modified(&body),
+            saved: saved_at(hdr.as_deref(), &body),
             folder: f,
             body,
         });
@@ -393,6 +404,16 @@ fn sfo_get(sfo: &[u8], key: &str) -> Option<String> {
 }
 
 /// Sets a text value in its fixed-size slot.
+/// Sets the 4-byte binary value `key` (as `SAVEDATA_LIST_PARAM`).
+fn sfo_set_bytes(sfo: &mut [u8], key: &str, value: [u8; 4]) -> Result<()> {
+    let (_, fmt, e, at, max) = sfo_entries(sfo).ok_or("param.sfo is not readable")?.into_iter().find(|x| x.0 == key).ok_or(format!("param.sfo has no {key}"))?;
+    if fmt != 0x404 || max != 4 || u32_at(sfo, e + 4) != 4 {
+        return Err(format!("param.sfo {key} is not a 4-byte value"));
+    }
+    sfo[at..at + 4].copy_from_slice(&value);
+    Ok(())
+}
+
 fn sfo_set(sfo: &mut [u8], key: &str, value: &str) -> Result<()> {
     let (_, fmt, e, at, max) = sfo_entries(sfo).ok_or("param.sfo is not readable")?.into_iter().find(|x| x.0 == key).ok_or(format!("param.sfo has no {key}"))?;
     if fmt != 0x204 {
@@ -414,6 +435,12 @@ fn sfo_set(sfo: &mut [u8], key: &str, value: &str) -> Result<()> {
 
 // ---------------------------------------------------------------- conversions
 
+/// `t` (when the game saved it) in the header's Unix seconds; a converted
+/// save keeps its own time, so the newest save stays the newest.
+fn unix(t: Option<SystemTime>) -> u32 {
+    t.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or_else(now, |d| d.as_secs() as u32)
+}
+
 fn now() -> u32 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0)
 }
@@ -431,7 +458,7 @@ pub fn ps5_to_larp(save: &Ps5Save, out: &Path, templates: &[&Path], id: u32) -> 
         return Err(format!("slot {name} already exists in the output folder"));
     }
     let (mut hdr, f1) = larp_template(templates);
-    name_header(&mut hdr, &save.display, &name, now());
+    name_header(&mut hdr, &save.display, &name, unix(save.saved));
     // The save's own values at 0x154..0x160, from the PS5 header.
     if let Ok(raw) = fs::read(save.folder.join("chives.dat")) {
         if let Some(at) = raw.windows(4).position(|w| w == b"ASAV") {
@@ -440,6 +467,7 @@ pub fn ps5_to_larp(save: &Ps5Save, out: &Path, templates: &[&Path], id: u32) -> 
             }
         }
     }
+    put_u32(&mut hdr, 0x15c, id);
     let (f0, f1) = pack(hdr, f1, &body)?;
     if u32_at(&f1, 8) != joaat(&f0, 0) {
         return Err("self-check failed".into());
@@ -458,22 +486,10 @@ pub fn ps5_to_larp(save: &Ps5Save, out: &Path, templates: &[&Path], id: u32) -> 
     Ok(slot_dir)
 }
 
-/// The `JSAV` body of a LARP slot whose data is stored without the game's
-/// encryption.
+/// The header and `JSAV` body of a LARP slot.
 fn larp_body(slot: &LarpSlot) -> Result<(Vec<u8>, Vec<u8>)> {
     let f0 = fs::read(&slot.file0).map_err(|e| format!("cannot read {}: {e}", slot.file0.display()))?;
-    if f0.len() < HEADER || &f0[..4] != b"ASAV" {
-        return Err("not a LARP save".into());
-    }
-    if u32_at(&f0, 0x10) != 0 {
-        return Err("this save is encrypted by the game; it can't be converted yet".into());
-    }
-    let total = (u32_at(&f0, 0x18) as usize).min(f0.len());
-    let size = (u32_at(&f0, 0x1c) as usize).checked_sub(HEADER).ok_or("bad header")?;
-    let body = lz4_flex::block::decompress(&f0[HEADER..total], size).map_err(|e| format!("cannot unpack the save: {e}"))?;
-    if body.len() < 4 || &body[..4] != b"JSAV" {
-        return Err("the unpacked save is not JSAV".into());
-    }
+    let body = crate::asav::open(&f0)?;
     Ok((f0[..HEADER].to_vec(), body))
 }
 
@@ -496,6 +512,8 @@ pub fn larp_to_ps5(slot: &LarpSlot, out: &Path, template: &Ps5Save, id: u32) -> 
     let chives_t = read(t.join("chives.dat"))?;
     let json_t = fs::read_to_string(t.join("chives.json")).map_err(|e| format!("template: cannot read chives.json: {e}"))?;
 
+    let old_dir = sfo_get(&sfo, "SAVEDATA_DIRECTORY").ok_or("template param.sfo has no SAVEDATA_DIRECTORY")?;
+    let old_name = old_dir.strip_prefix("SAVEDATA").ok_or("template SAVEDATA_DIRECTORY is not SAVEDATA...")?.to_string();
     sfo_set(&mut sfo, "SAVEDATA_DIRECTORY", &dir_name)?;
     sfo_set(&mut sfo, "SUBTITLE", &slot.display)?;
 
@@ -505,18 +523,13 @@ pub fn larp_to_ps5(slot: &LarpSlot, out: &Path, template: &Ps5Save, id: u32) -> 
         return Err("template chives.dat is too short".into());
     }
     let mut hdr = chives_t[at..at + HEADER].to_vec();
-    name_header(&mut hdr, &slot.display, &name, now());
+    name_header(&mut hdr, &slot.display, &name, unix(slot.saved));
+    // The save's own values from its LARP header (0x154 is param.sfo's
+    // SAVEDATA_LIST_PARAM), and its new slot number.
     hdr[0x154..0x160].copy_from_slice(&larp_hdr[0x154..0x160]);
-    let comp = lz4_flex::block::compress(&body);
-    let total = (HEADER + comp.len()) as u32;
-    put_u32(&mut hdr, 0x10, 0);
-    put_u32(&mut hdr, 0x18, total);
-    put_u32(&mut hdr, 0x1c, (body.len() + HEADER) as u32);
-    put_u32(&mut hdr, 0x168, total);
-    let sum = header_checksum(&hdr);
-    put_u32(&mut hdr, 0x160, sum);
-    let mut record = hdr;
-    record.extend_from_slice(&comp);
+    put_u32(&mut hdr, 0x15c, id);
+    sfo_set_bytes(&mut sfo, "SAVEDATA_LIST_PARAM", hdr[0x154..0x158].try_into().unwrap())?;
+    let record = crate::asav::seal(hdr, &body)?;
     let mut chives = b"SLAYER1\0".to_vec();
     chives.extend_from_slice(&1u32.to_le_bytes());
     chives.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -524,21 +537,14 @@ pub fn larp_to_ps5(slot: &LarpSlot, out: &Path, template: &Ps5Save, id: u32) -> 
     chives.extend_from_slice(&(record.len() as u64).to_le_bytes());
     chives.extend_from_slice(&record);
 
-    // chives.json: this save's folder names.
-    let mut json: serde_json::Value = serde_json::from_str(&json_t).map_err(|e| format!("template chives.json: {e}"))?;
-    let old_dir = json.get("save_directory").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let old_name = old_dir.strip_prefix("SAVEDATA").unwrap_or("").to_string();
-    json["save_directory"] = dir_name.clone().into();
-    json["encrypted_name"] = format!("sdimg_{dir_name}").into();
-    if let Some(own) = json.get_mut("ownership").and_then(|v| v.as_array_mut()) {
-        for o in own {
-            if !old_name.is_empty() && o.get("path").and_then(|p| p.as_str()) == Some(old_name.as_str()) {
-                o["path"] = name.clone().into();
-            }
-        }
+    // chives.json: the template's own text with this save's folder names.
+    let json = json_t
+        .replace(&format!("\"{old_dir}\""), &format!("\"{dir_name}\""))
+        .replace(&format!("\"sdimg_{old_dir}\""), &format!("\"sdimg_{dir_name}\""))
+        .replace(&format!("\"{old_name}\""), &format!("\"{name}\""));
+    if !json.contains(&format!("\"sdimg_{dir_name}\"")) || json.contains(&format!("\"{old_name}\"")) {
+        return Err("template chives.json does not name its save folder as expected".into());
     }
-    let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-
     let sys = folder.join("sce_sys");
     fs::create_dir_all(&sys).map_err(|e| format!("cannot create {}: {e}", sys.display()))?;
     let write = |p: PathBuf, b: &[u8]| fs::write(&p, b).map_err(|e| format!("cannot write {}: {e}", p.display()));
@@ -594,7 +600,6 @@ mod tests {
         assert_eq!(u32_at(&f1, 4) as usize, f0.len());
         let back = scan_larp(&to_larp);
         assert_eq!(back.len(), 1);
-        assert!(!back[0].encrypted);
         assert_eq!(back[0].display, s.display);
         let (_, body) = larp_body(&back[0]).unwrap();
         assert_eq!(body, fs::read(&s.body).unwrap());
@@ -616,7 +621,14 @@ mod tests {
         let chives = fs::read(folder.join("chives.dat")).unwrap();
         assert_eq!(&chives[..8], b"SLAYER1\0");
         assert_eq!(u64::from_le_bytes(chives[24..32].try_into().unwrap()) as usize, chives.len() - 32);
-        assert_eq!(u32_at(&chives[32..], 0x160), header_checksum(&chives[32..]));
+        // As the game stores it: encrypted, signed, and the same save.
+        assert_eq!(u32_at(&chives[32..], 0x10), 0x180);
+        assert_eq!(u32_at(&chives[32..], 0x15c), id2);
+        assert_eq!(crate::asav::open(&chives[32..]).unwrap(), fs::read(&s.body).unwrap());
+        // Both conversions keep the time the game saved it.
+        assert!(s.saved.is_some());
+        assert_eq!(back[0].saved, s.saved);
+        assert_eq!(again[0].saved, s.saved);
         let json = fs::read_to_string(folder.join("chives.json")).unwrap();
         println!("{json}");
         assert!(json.contains(&format!("\"SARC{id2:04}\"")));
@@ -626,10 +638,32 @@ mod tests {
         let slot3 = ps5_to_larp(&again[0], &tmp.join("larp2"), &[Path::new(&larp)], id3).unwrap();
         let (_, body3) = larp_body(&scan_larp(slot3.parent().unwrap())[0]).unwrap();
         assert_eq!(body3, fs::read(&s.body).unwrap());
-        // The game-made slots are listed as encrypted.
-        let real = scan_larp(Path::new(&larp));
-        for r in &real {
-            println!("LARP {:04} {:?} encrypted={}", r.id, r.display, r.encrypted);
+        // Slots the game wrote itself (encrypted) convert too.
+        let out = tmp.join("ps5-from-game");
+        fs::create_dir_all(&out).unwrap();
+        for r in scan_larp(Path::new(&larp)) {
+            let (hdr, body) = larp_body(&r).unwrap();
+            let folder = larp_to_ps5(&r, &out, s, r.id).unwrap();
+            let chives = fs::read(folder.join("chives.dat")).unwrap();
+            assert_eq!(crate::asav::open(&chives[32..]).unwrap(), body);
+            assert_eq!(fs::read(folder.join(format!("SARC{:04}", r.id))).unwrap(), body);
+            println!("LARP {:04} {:?} flags {:#x} -> {}", r.id, r.display, u32_at(&hdr, 0x10), folder.display());
+        }
+    }
+
+    /// The game's own encrypted saves read back exactly as GarlicSaves
+    /// decrypted them: `SAVETOOL_PS5=<decrypted PS5 saves>`.
+    #[test]
+    fn game_encryption() {
+        let Ok(ps5) = std::env::var("SAVETOOL_PS5") else { return };
+        for s in scan_ps5(Path::new(&ps5)) {
+            let chives = fs::read(s.folder.join("chives.dat")).unwrap();
+            let body = fs::read(&s.body).unwrap();
+            assert_eq!(crate::asav::open(&chives[32..]).unwrap(), body, "{}", s.folder.display());
+            // And what we seal opens to the same body under the same checks.
+            let sealed = crate::asav::seal(chives[32..32 + HEADER].to_vec(), &body).unwrap();
+            assert_eq!(crate::asav::open(&sealed).unwrap(), body);
+            println!("{:?}: game record and ours both read back", s.display);
         }
     }
 

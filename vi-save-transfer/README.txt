@@ -1,9 +1,29 @@
-VI Save Transfer 1.0.0
+VI Save Transfer 1.2.0
 ======================
 
 Moves GTA VI saves between your decrypted PS5 saves (GarlicTransfer) and the
 CNF LARP launcher. One program, nothing to install; double-click
 "VI Save Transfer.exe". Settings are kept in %APPDATA%\VI Save Transfer.
+
+NEW IN 1.2.0
+  - Save times are the time the game saved each save (from the save
+    itself, not when the file was extracted), shown in this PC's time zone.
+    Options > Save times switches between 12-hour (10:55 PM, the default)
+    and 24-hour (22:55) time.
+  - Click SAVED IN GAME (or its arrow) to sort newest first (the default)
+    or oldest first.
+  - A converted save keeps the time it was saved in game, so the newest
+    save still shows as the newest after converting.
+
+NEW IN 1.1.0
+  - LARP to PS5 now writes chives.dat the way the game itself stores a save
+    (encrypted and signed, flags 0x180), the same as your decrypted PS5
+    saves. GarlicSaves needs this to encrypt the folder; 1.0.0's plain
+    chives.dat made its workers fail with "Failed to download files".
+  - Slots the game saved itself under LARP (stored with the game's
+    encryption) can now be converted too; nothing is greyed out any more.
+  - chives.json keeps the exact layout GarlicSaves gave the template save,
+    and the save's slot number and SAVEDATA_LIST_PARAM are set to match.
 
 FIRST RUN: OPTIONS
   CNF launcher save folder    the folder with the SARCnnnn~... slots, e.g.
@@ -25,20 +45,22 @@ LARP TO PS5
   Lists the LARP slots. Converted slots are written as decrypted PS5 save
   folders (sdimg_SAVEDATASARCnnnn: the SARC file, chives.dat, chives.json and
   sce_sys), the same layout GarlicTransfer gives, so it can encrypt and
-  upload them. Numbers already used by your decrypted PS5 saves and the
-  output folder are skipped. One of your decrypted PS5 saves is used as the
-  template for sce_sys (param.sfo, keystone, icon).
+  upload them: open the folder in GarlicTransfer, Save & encrypt, then
+  Upload to PS5 with your own account as the target. Numbers already used by
+  your decrypted PS5 saves and the output folder are skipped. One of your
+  decrypted PS5 saves is used as the template for sce_sys (param.sfo,
+  keystone, icon).
 
-  LIMIT: slots the game has saved itself are stored with the game's own
-  encryption, which this tool can't read yet; they are listed greyed out as
-  "Encrypted by the game". Slots made by PS5 to LARP convert until the game
-  saves over them.
-
-  UNTESTED: whether GarlicTransfer and the PS5 accept the converted folders.
-  Try one save first, and keep a backup of your PS5 saves.
+  If GarlicTransfer says free submissions are closed (HTTP 429), that is
+  GarlicSaves' queue being full, not the save: try again later.
 
 Each page has "Open output folder" next to Convert, and the Activity log at
 the bottom lists every conversion (Copy puts it on the clipboard).
 
 Windows may warn about an unknown publisher the first time (the program is
 not signed): More info > Run anyway.
+
+CREDITS
+  The game's save encryption (AES key, counter and integrity trailer) was
+  worked out and published by alfizari (GTA-6-Save-decrypt); this program
+  uses those published values in its own code.

@@ -8,6 +8,8 @@
 //!   builds (its pad class's apply, read here), encoded as the PS5's pad
 //!   library encodes them (`trigger`), and the R2 notch the PS5 build adds
 //!   in vehicles (`notch`);
+//! - the Adaptive Speed Limiter: the PS5 build's gate that has the title
+//!   hold the road's speed while R2 rests at the notch (`limiter`);
 //! - rumble: the PS5 build's motor levels (`rumble`), sent as the bytes it
 //!   hands `scePadSetVibration` and played by the pad's own rumble
 //!   emulation;
@@ -30,6 +32,7 @@
 //! process [`release`] writes the release report to the pad itself.
 
 mod haptics;
+mod limiter;
 mod notch;
 mod rumble;
 mod trigger;
@@ -87,6 +90,14 @@ pub(crate) fn active() -> bool {
     OPEN.load(Ordering::Relaxed) > 0 && !RELEASING.load(Ordering::Relaxed)
 }
 
+/// The PS5 menu's Adaptive Speed Limiter (+0x27c of its settings), which
+/// both the R2 notch and the limiter ask: on while a DualSense is open,
+/// unless `LARP_DS_SPEED_LIMITER=0` (as turning it off in that menu).
+pub(crate) fn limiter_setting() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    active() && *ON.get_or_init(|| std::env::var("LARP_DS_SPEED_LIMITER").map_or(true, |v| v.trim() != "0"))
+}
+
 /// What the title asked of the pad last: each trigger's effect (`[0; 11]`
 /// for none) and the light bar (`None` until it sets one, or after it
 /// resets it: off).
@@ -123,6 +134,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     let placed = [
         ("trigger effects and light bar", unsafe { install_apply(base) }),
         ("R2 notch", unsafe { notch::install(base) }),
+        ("adaptive speed limiter", unsafe { limiter::install(base) }),
         ("PS5 motor levels", unsafe { rumble::install(base) }),
         ("haptics", unsafe { haptics::install(base) }),
         ("engine haptics settings", unsafe { vehicle::install(base) }),

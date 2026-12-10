@@ -10,9 +10,10 @@
 //!
 //! - only for vehicle classes other than 8, with the producer's gate
 //!   (`0x140d1bab0`) and the vehicle's component-12 byte +0x14d (a flag
-//!   scripts set; no component counts as set). The PS5 also asks a user
-//!   setting (+0x27c of its settings object) the Xbox build has no
-//!   counterpart of; a DualSense being open stands for it;
+//!   scripts set; no component counts as set). The PS5 also asks its
+//!   Adaptive Speed Limiter setting (+0x27c of its settings object), which
+//!   the Xbox build has no counterpart of: `super::limiter_setting` stands
+//!   for it, as for the limiter itself;
 //! - classes 9 to 11 take the profile as it is;
 //! - otherwise the profile holds while the vehicle's component 17 has both
 //!   words at +0x5d0/+0x5d8 set, recording the throttle each frame; without
@@ -125,7 +126,7 @@ fn at<T>(offset: usize) -> T {
 
 extern "system" fn producer(owner: usize, player: usize) -> u8 {
     let result = at::<Producer>(PRODUCER)(owner, player);
-    if super::active() {
+    if super::limiter_setting() {
         // SAFETY: where the title calls its producer, with its arguments.
         unsafe { notch(owner, player) };
     }

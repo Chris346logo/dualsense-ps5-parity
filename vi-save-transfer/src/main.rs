@@ -3,6 +3,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod asav;
 mod saves;
 
 use std::collections::HashSet;
@@ -43,6 +44,10 @@ struct Settings {
     out_is_cnf: bool,
     /// Where LARP -> PS5 writes.
     larp_to_ps5_out: String,
+    /// Save times as 24-hour (military) time; 12-hour with AM/PM otherwise.
+    clock_24h: bool,
+    /// Lists sorted oldest save first; newest first otherwise.
+    oldest_first: bool,
 }
 
 fn settings_path() -> PathBuf {
@@ -203,23 +208,19 @@ fn size_text(b: u64) -> String {
     }
 }
 
-/// Local-time-free date: UTC, `YYYY-MM-DD HH:MM`.
-fn date_text(t: Option<SystemTime>) -> String {
-    let Some(s) = t.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64) else {
-        return "—".into();
-    };
-    let (days, secs) = (s.div_euclid(86_400), s.rem_euclid(86_400));
-    // Civil date from days since 1970-01-01.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, secs % 3600 / 60)
+/// A save time in this PC's time zone: `Dec 9, 2026  10:55 PM`, or
+/// `Dec 9, 2026  22:55` in 24-hour time.
+fn date_text(t: Option<SystemTime>, clock_24h: bool) -> String {
+    let Some(t) = t else { return "—".into() };
+    let local: chrono::DateTime<chrono::Local> = t.into();
+    local.format(if clock_24h { "%b %-d, %Y  %H:%M" } else { "%b %-d, %Y  %-I:%M %p" }).to_string()
+}
+
+/// This PC's offset from UTC now, as `UTC−05:00`.
+fn zone_text() -> String {
+    let secs = chrono::Local::now().offset().local_minus_utc();
+    let (sign, a) = if secs < 0 { ('−', -secs) } else { ('+', secs) };
+    format!("UTC{sign}{:02}:{:02}", a / 3600, a % 3600 / 60)
 }
 
 fn open_folder(p: &Path) {
@@ -285,7 +286,7 @@ impl App {
             (s, sel)
         }).collect();
         self.larp = self.settings.cnf_dir().map(|d| saves::scan_larp(&d)).unwrap_or_default().into_iter().map(|s| {
-            let sel = keep_larp.contains(&s.file0) && !s.encrypted;
+            let sel = keep_larp.contains(&s.file0);
             (s, sel)
         }).collect();
         self.larp_used.clear();
@@ -409,6 +410,45 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 fn caps(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).size(13.5_f32).strong().color(MUTED));
+}
+
+/// The time column's heading with its sort arrow (down: newest first);
+/// a click on either flips the order.
+fn time_heading(ui: &mut egui::Ui, oldest_first: &mut bool) -> bool {
+    ui.horizontal(|ui| {
+        let t = ui.add(egui::Button::new(RichText::new("SAVED IN GAME").size(13.5_f32).strong().color(MUTED)).frame(false));
+        let (r, p) = ui.allocate_painter(Vec2::splat(14.0), egui::Sense::click());
+        let c = r.rect.center();
+        let tri = if *oldest_first {
+            vec![c + Vec2::new(-5.0, 3.0), c + Vec2::new(5.0, 3.0), c + Vec2::new(0.0, -4.0)]
+        } else {
+            vec![c + Vec2::new(-5.0, -3.0), c + Vec2::new(5.0, -3.0), c + Vec2::new(0.0, 4.0)]
+        };
+        let colour = if r.hovered() || t.hovered() { TEXT } else { MUTED };
+        p.add(egui::Shape::convex_polygon(tri, colour, Stroke::NONE));
+        let clicked = r.clicked() || t.clicked();
+        if clicked {
+            *oldest_first = !*oldest_first;
+        }
+        (r | t).on_hover_text(if *oldest_first { "Oldest first: click for newest first" } else { "Newest first: click for oldest first" });
+        clicked
+    })
+    .inner
+}
+
+/// Display order of `times`: by save time, newest first unless
+/// `oldest_first`; saves without a time last.
+fn time_order(times: impl Iterator<Item = Option<SystemTime>>, oldest_first: bool) -> Vec<usize> {
+    let times: Vec<_> = times.collect();
+    let mut order: Vec<usize> = (0..times.len()).collect();
+    order.sort_by(|&a, &b| match (times[a], times[b]) {
+        (Some(x), Some(y)) if oldest_first => x.cmp(&y),
+        (Some(x), Some(y)) => y.cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    order
 }
 
 fn red_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
@@ -608,6 +648,7 @@ impl App {
     }
 
     fn page_to_larp(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let clock_24h = self.settings.clock_24h;
         Self::title(ui, "PS5 to LARP", "Turn decrypted PS5 saves into LARP save slots. Each gets a free SARC number; existing slots are never overwritten.");
         if self.settings.ps5_dir().is_none() {
             card(ui, |ui| {
@@ -640,11 +681,15 @@ impl App {
                 return;
             }
             egui::Grid::new("ps5").num_columns(6).spacing(Vec2::new(22.0, 10.0)).striped(true).show(ui, |ui| {
-                for h in ["", "SAVE NAME", "PS5 SAVE", "NEW LARP SLOT", "SIZE", "MODIFIED (UTC)"] {
+                for h in ["", "SAVE NAME", "PS5 SAVE", "NEW LARP SLOT", "SIZE"] {
                     caps(ui, h);
                 }
+                if time_heading(ui, &mut self.settings.oldest_first) {
+                    self.settings.save();
+                }
                 ui.end_row();
-                for ((s, sel), new) in self.ps5.iter_mut().zip(&preview) {
+                for i in time_order(self.ps5.iter().map(|x| x.0.saved), self.settings.oldest_first) {
+                    let ((s, sel), new) = (&mut self.ps5[i], &preview[i]);
                     ui.add_enabled(!busy, egui::Checkbox::without_text(sel));
                     ui.label(RichText::new(&s.display).strong());
                     ui.label(id_text(s.id));
@@ -654,7 +699,7 @@ impl App {
                         None => RichText::new("—").color(MUTED),
                     });
                     ui.label(size_text(s.size));
-                    ui.label(RichText::new(date_text(s.modified)).color(MUTED));
+                    ui.label(RichText::new(date_text(s.saved, clock_24h)).color(MUTED));
                     ui.end_row();
                 }
             });
@@ -675,6 +720,7 @@ impl App {
     }
 
     fn page_to_ps5(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let clock_24h = self.settings.clock_24h;
         Self::title(ui, "LARP to PS5", "Turn LARP save slots into decrypted PS5 save folders, ready for GarlicTransfer to encrypt and upload.");
         if self.settings.cnf_dir().is_none() {
             card(ui, |ui| {
@@ -685,7 +731,6 @@ impl App {
         let mut used = self.ps5_used.clone();
         let preview: Vec<Option<u32>> = self.larp.iter().map(|(s, sel)| if *sel { saves::allocate(Some(s.id), &mut used).ok() } else { None }).collect();
         let busy = self.busy();
-        let encrypted = self.larp.iter().filter(|x| x.0.encrypted).count();
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 caps(ui, "LARP SAVE SLOTS");
@@ -697,7 +742,7 @@ impl App {
                         self.larp.iter_mut().for_each(|x| x.1 = false);
                     }
                     if ui.add_enabled(!busy, egui::Button::new("Select all")).clicked() {
-                        self.larp.iter_mut().for_each(|x| x.1 = !x.0.encrypted);
+                        self.larp.iter_mut().for_each(|x| x.1 = true);
                     }
                 });
             });
@@ -707,35 +752,28 @@ impl App {
                 return;
             }
             egui::Grid::new("larp").num_columns(6).spacing(Vec2::new(22.0, 10.0)).striped(true).show(ui, |ui| {
-                for h in ["", "SAVE NAME", "LARP SLOT", "NEW PS5 SAVE", "SIZE", "MODIFIED (UTC)"] {
+                for h in ["", "SAVE NAME", "LARP SLOT", "NEW PS5 SAVE", "SIZE"] {
                     caps(ui, h);
                 }
+                if time_heading(ui, &mut self.settings.oldest_first) {
+                    self.settings.save();
+                }
                 ui.end_row();
-                for ((s, sel), new) in self.larp.iter_mut().zip(&preview) {
-                    ui.add_enabled(!busy && !s.encrypted, egui::Checkbox::without_text(sel));
-                    ui.label(RichText::new(&s.display).strong().color(if s.encrypted { MUTED } else { TEXT }));
+                for i in time_order(self.larp.iter().map(|x| x.0.saved), self.settings.oldest_first) {
+                    let ((s, sel), new) = (&mut self.larp[i], &preview[i]);
+                    ui.add_enabled(!busy, egui::Checkbox::without_text(sel));
+                    ui.label(RichText::new(&s.display).strong().color(TEXT));
                     ui.label(format!("SARC{:04}", s.id));
-                    ui.label(if s.encrypted {
-                        RichText::new("Encrypted by the game").color(MUTED)
-                    } else {
-                        match new {
-                            Some(n) if *n != s.id => RichText::new(format!("SARC{n:04}  (renumbered)")).color(RED_TEXT),
-                            Some(n) => RichText::new(format!("SARC{n:04}")),
-                            None => RichText::new("—").color(MUTED),
-                        }
+                    ui.label(match new {
+                        Some(n) if *n != s.id => RichText::new(format!("SARC{n:04}  (renumbered)")).color(RED_TEXT),
+                        Some(n) => RichText::new(format!("SARC{n:04}")),
+                        None => RichText::new("—").color(MUTED),
                     });
                     ui.label(size_text(s.size));
-                    ui.label(RichText::new(date_text(s.modified)).color(MUTED));
+                    ui.label(RichText::new(date_text(s.saved, clock_24h)).color(MUTED));
                     ui.end_row();
                 }
             });
-            if encrypted > 0 {
-                ui.add_space(4.0);
-                ui.label(RichText::new(format!(
-                    "{encrypted} slot(s) were saved by the game itself and are stored with its encryption, which this tool can't read yet. \
-                     Slots made by PS5 to LARP can be converted until the game saves over them."
-                )).color(MUTED).size(12.5_f32));
-            }
             let count = self.larp.iter().filter(|x| x.1).count();
             let out = self.settings.ps5_out();
             if self.action_row(ui, Page::ToPs5, count, out) {
@@ -774,6 +812,18 @@ impl App {
             changed |= folder_row(ui, "PS5 to LARP output folder", "Where converted LARP slots go when not written into the CNF save folder.", &mut self.settings.ps5_to_larp_out, !busy && !self.settings.out_is_cnf);
             ui.add_space(12.0);
             changed |= folder_row(ui, "LARP to PS5 output folder", "Where converted PS5 save folders go. Encrypt and upload them with GarlicTransfer.", &mut self.settings.larp_to_ps5_out, !busy);
+        });
+        ui.add_space(14.0);
+        card(ui, |ui| {
+            caps(ui, "SAVE TIMES");
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Shown in this PC's time zone ({}), as the game recorded them when saving.", zone_text())).color(MUTED));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                changed |= ui.radio_value(&mut self.settings.clock_24h, false, "12-hour (10:55 PM)").changed();
+                ui.add_space(16.0);
+                changed |= ui.radio_value(&mut self.settings.clock_24h, true, "24-hour (22:55)").changed();
+            });
         });
         if changed {
             self.settings.save();

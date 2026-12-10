@@ -297,7 +297,8 @@ mod stats {
 }
 
 /// `LARP_DS_LOG=1`: four times a second, while anything goes to the pad,
-/// what went: the throttle (R2) and whether the PS5's notch held, the
+/// what went: the throttle (R2), whether the PS5's notch and speed limiter
+/// held and the road's target speed then (with the limiter's kill switch), the
 /// haptics before the clamp, the motor bytes and reports, and the Xbox
 /// rumble tracks dropped (with their strongest level).
 pub(super) fn trace() {
@@ -314,9 +315,13 @@ pub(super) fn trace() {
     }
     let db = |v: f64| format!("{:.1}", 10.0 * v.max(1e-12).log10());
     let (throttle, notch) = super::notch::state();
+    let (limiter, target, kill_switch) = super::limiter::state();
     tracing::info!(
         r2 = format_args!("{throttle:.2}"),
         notch,
+        limiter,
+        target_mps = %target.map_or("none".into(), |t| format!("{t:.1}")),
+        kill_switch,
         haptics_rms_db = %db(squares / frames.max(1) as f64),
         haptics_peak_db = %db(f64::from(peak * peak)),
         clipped_percent = format_args!("{:.1}", 100.0 * clipped as f64 / frames.max(1) as f64),

@@ -24,6 +24,7 @@ developer or publisher, or by Sony.
 |---|---|
 | **Adaptive triggers** | The PS5 build's own trigger effects. All 26 effects captured from a real PS5 match byte for byte |
 | **R2 throttle notch** | The bump at 70% of R2 in cars, ported from the PS5 build's vehicle code |
+| **Adaptive Speed Limiter** | Hold R2 at the notch and the car keeps to a sensible speed for the road, as on the PS5: the game's own road speed and speed control, switched on by the PS5 build's gate. Press past the notch for full throttle |
 | **Haptics** | The PS5's haptics at the PS5's gain, using the PS5 build's engine and vehicle haptic settings, band-limited as the PS5 sends them |
 | **Rumble** | The PS5's motor levels: sparse in cars, spikes in crashes, none on guns |
 | **Light bar** | Off until the game sets it (police pursuit), with only the player 1 LED lit |
@@ -48,14 +49,19 @@ A small Windows app (one exe, nothing to install) for moving saves:
 - **PS5 to LARP:** lists your decrypted PS5 saves; tick one or more and convert
   them into LARP save slots.
 - **LARP to PS5:** turns LARP slots into decrypted PS5 save folders, laid out as
-  GarlicTransfer's, for it to encrypt and upload. Slots the game itself has
-  saved are stored with the game's encryption and can't be converted yet.
+  GarlicTransfer's, for it to encrypt and upload. The save inside is stored
+  the way the game itself stores it on the PS5 (encrypted and signed), which
+  GarlicSaves needs; slots the game saved under LARP convert too.
+- **Save times:** when the game saved each save, in your PC's time zone, in
+  12-hour or 24-hour time; click the column to sort newest or oldest first.
 - **Options:** the CNF save folder, the decrypted PS5 saves folder and both
   output folders, kept between runs.
 - Each save keeps its number when it is free, otherwise it gets the lowest free
   one; nothing is ever overwritten.
 
-LARP to PS5 is new: try one save first and keep a backup of your PS5 saves.
+Sending a save back to a PS5 with GarlicTransfer's Data Transfer only works
+when the PS5 has no GTA VI saves, so delete them there first (keep a backup)
+and send every save you want in the same transfer.
 
 ---
 
@@ -65,6 +71,7 @@ LARP to PS5 is new: try one save first and keep a backup of your PS5 saves.
 |---|---|---|---|
 | Trigger effects | Game's effects | Same (26/26 byte-exact) | None |
 | R2 notch in cars | Yes | Yes | No |
+| Adaptive Speed Limiter | Yes | Yes (the PS5's gate, the game's own speed control) | No |
 | Haptics | PS5 gain and settings | Same | None |
 | Rumble | PS5 motor split | Same | Xbox motor split |
 | Light bar | Off until the game sets it | Same | Blue |
@@ -147,7 +154,7 @@ The patch is a set of whole files, not a diff. What each part changes:
 |---|---|
 | PS5 saves (`LARP_PATCH`) and the launch hooks | `apps/larp/src/run.rs` |
 | PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-loader/src/{lib,windows}.rs` |
-| DualSense module | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, trigger, notch, rumble, vehicle, watch) |
+| DualSense module | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, trigger, notch, limiter, rumble, vehicle, watch) |
 | DualSense hookup | `crates/larp-hle/Cargo.toml`, `crates/larp-hle/src/modules/{gameinput,d3d12x,kernel,lifecycle}.rs`, `crates/larp-hle/src/modules/gameinput/sdl.rs` |
 | Lock file | `Cargo.lock` |
 
@@ -155,8 +162,10 @@ The DualSense module goes through SDL, which LARP already uses for pads. Each
 file's doc comments name the game addresses it hooks and what the PS5 build
 does there. The module has offline tests, including all 26 PS5 trigger
 captures. Two environment variables help with bug reports: `LARP_DS_LOG=1`
-logs what is sent to the controller, and `LARP_DS_RECORD=1` records the
-haptics to a WAV file.
+logs what is sent to the controller (with the speed limiter's state and the
+road's target speed), and `LARP_DS_RECORD=1` records the haptics to a WAV
+file. `LARP_DS_SPEED_LIMITER=0` turns the Adaptive Speed Limiter and the R2
+notch off, as the PS5 menu's setting does.
 
 ---
 
@@ -189,6 +198,9 @@ Research and testing:
   the PS5 reference data came from the PS5 build of the game.
 - **LarpCity**: its DualSense support was compared against during testing.
 - **Garlic Saves**: the tool used to extract decrypted PS5 saves.
+- **[alfizari](https://github.com/alfizari/GTA-6-Save-decrypt)**: published
+  GTA VI's save encryption (AES key, counter and integrity trailer); VI Save
+  Transfer uses those values in its own code.
 
 Licensed under the **GNU General Public License v3.0 or later**, as LARP is.
 See [LICENSE](LICENSE).
