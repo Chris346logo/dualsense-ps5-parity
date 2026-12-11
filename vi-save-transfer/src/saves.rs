@@ -403,17 +403,40 @@ fn sfo_get(sfo: &[u8], key: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&v[..v.iter().position(|&c| c == 0).unwrap_or(v.len())]).into_owned())
 }
 
-/// Sets a text value in its fixed-size slot.
-/// Sets the 4-byte binary value `key` (as `SAVEDATA_LIST_PARAM`).
-fn sfo_set_bytes(sfo: &mut [u8], key: &str, value: [u8; 4]) -> Result<()> {
-    let (_, fmt, e, at, max) = sfo_entries(sfo).ok_or("param.sfo is not readable")?.into_iter().find(|x| x.0 == key).ok_or(format!("param.sfo has no {key}"))?;
-    if fmt != 0x404 || max != 4 || u32_at(sfo, e + 4) != 4 {
-        return Err(format!("param.sfo {key} is not a 4-byte value"));
+/// The bytes of binary value `key` (as `SAVEDATA_REVISION`).
+fn sfo_bytes<'a>(sfo: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let (_, fmt, e, at, _) = sfo_entries(sfo)?.into_iter().find(|x| x.0 == key)?;
+    (fmt & 0xff == 4).then(|| &sfo[at..at + u32_at(sfo, e + 4) as usize])
+}
+
+/// Writes `value` at `offset` of binary value `key` (as `PARAMS`'s save
+/// time), inside its stored length.
+fn sfo_patch(sfo: &mut [u8], key: &str, offset: usize, value: &[u8]) -> Result<()> {
+    let (_, fmt, e, at, _) = sfo_entries(sfo).ok_or("param.sfo is not readable")?.into_iter().find(|x| x.0 == key).ok_or(format!("param.sfo has no {key}"))?;
+    if fmt & 0xff != 4 || offset + value.len() > u32_at(sfo, e + 4) as usize {
+        return Err(format!("param.sfo {key} has no room for {} bytes at {offset:#x}", value.len()));
     }
-    sfo[at..at + 4].copy_from_slice(&value);
+    sfo[at + offset..at + offset + value.len()].copy_from_slice(value);
     Ok(())
 }
 
+/// A PS5 save's `SAVEDATA_REVISION`: a version-1 UUID (its time fields
+/// little-endian) whose time is when the game saved, as on every save the
+/// PS5 writes; the node (the console's) is the template's, and the clock
+/// sequence comes from the save's body, so two different saves never share
+/// one.
+fn revision(template: &[u8], saved: u32, body: &[u8]) -> Result<[u8; 16]> {
+    let mut rev: [u8; 16] = template.try_into().map_err(|_| "template SAVEDATA_REVISION is not 16 bytes")?;
+    // 100 ns intervals since 1582-10-15.
+    let t = u64::from(saved) * 10_000_000 + 0x01b2_1dd2_1381_4000;
+    rev[0..4].copy_from_slice(&(t as u32).to_le_bytes());
+    rev[4..6].copy_from_slice(&((t >> 32) as u16).to_le_bytes());
+    rev[6..8].copy_from_slice(&(((t >> 48) as u16 & 0x0fff) | 0x1000).to_le_bytes());
+    rev[8..10].copy_from_slice(&((joaat(body, 0) as u16 & 0x3fff) | 0x8000).to_be_bytes());
+    Ok(rev)
+}
+
+/// Sets a text value in its fixed-size slot.
 fn sfo_set(sfo: &mut [u8], key: &str, value: &str) -> Result<()> {
     let (_, fmt, e, at, max) = sfo_entries(sfo).ok_or("param.sfo is not readable")?.into_iter().find(|x| x.0 == key).ok_or(format!("param.sfo has no {key}"))?;
     if fmt != 0x204 {
@@ -528,7 +551,14 @@ pub fn larp_to_ps5(slot: &LarpSlot, out: &Path, template: &Ps5Save, id: u32) -> 
     // SAVEDATA_LIST_PARAM), and its new slot number.
     hdr[0x154..0x160].copy_from_slice(&larp_hdr[0x154..0x160]);
     put_u32(&mut hdr, 0x15c, id);
-    sfo_set_bytes(&mut sfo, "SAVEDATA_LIST_PARAM", hdr[0x154..0x158].try_into().unwrap())?;
+    sfo_patch(&mut sfo, "SAVEDATA_LIST_PARAM", 0, &hdr[0x154..0x158])?;
+    // The save's own identity and time, which the PS5 reads from param.sfo:
+    // as written there, the revision and PARAMS +0x68 hold when the game
+    // saved (as the header's +0x20 does), never the template's.
+    let saved = unix(slot.saved);
+    let rev = revision(sfo_bytes(&sfo, "SAVEDATA_REVISION").ok_or("template param.sfo has no SAVEDATA_REVISION")?, saved, &body)?;
+    sfo_patch(&mut sfo, "SAVEDATA_REVISION", 0, &rev)?;
+    sfo_patch(&mut sfo, "PARAMS", 0x68, &saved.to_le_bytes())?;
     let record = crate::asav::seal(hdr, &body)?;
     let mut chives = b"SLAYER1\0".to_vec();
     chives.extend_from_slice(&1u32.to_le_bytes());
@@ -629,6 +659,14 @@ mod tests {
         assert!(s.saved.is_some());
         assert_eq!(back[0].saved, s.saved);
         assert_eq!(again[0].saved, s.saved);
+        // Its own identity in param.sfo: the revision and PARAMS' time are
+        // when the game saved it, not the template's.
+        let template_sfo = fs::read(s.folder.join("sce_sys/param.sfo")).unwrap();
+        let saved = unix(s.saved);
+        let rev = sfo_bytes(&sfo, "SAVEDATA_REVISION").unwrap();
+        assert_eq!(rev, revision(sfo_bytes(&template_sfo, "SAVEDATA_REVISION").unwrap(), saved, &fs::read(&s.body).unwrap()).unwrap());
+        assert_eq!(rev[10..], sfo_bytes(&template_sfo, "SAVEDATA_REVISION").unwrap()[10..]);
+        assert_eq!(u32_at(sfo_bytes(&sfo, "PARAMS").unwrap(), 0x68), saved);
         let json = fs::read_to_string(folder.join("chives.json")).unwrap();
         println!("{json}");
         assert!(json.contains(&format!("\"SARC{id2:04}\"")));
