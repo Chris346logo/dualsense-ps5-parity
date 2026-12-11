@@ -389,6 +389,8 @@ fn style(ctx: &egui::Context) {
         s.spacing.item_spacing = Vec2::new(8.0, 8.0);
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.interact_size.y = 30.0;
+        // A solid bar beside the content, not a floating one over it.
+        s.spacing.scroll = egui::style::ScrollStyle { bar_width: 10.0, ..egui::style::ScrollStyle::solid() };
         s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(15.0));
         s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(15.0));
         s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(12.5));
@@ -523,8 +525,8 @@ impl eframe::App for App {
                         }
                     }
                 }
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.label(RichText::new(format!("v{VERSION}")).color(MUTED).size(12.5_f32));
+                // The status card and version, pinned to the bottom of the sidebar.
+                egui::TopBottomPanel::bottom("status").frame(egui::Frame::new()).show_separator_line(false).show_inside(ui, |ui| {
                     let (dot, text, sub) = if self.busy() {
                         (RED, "Converting…".to_string(), "Please wait".to_string())
                     } else if self.settings.cnf_dir().is_none() || self.settings.ps5_dir().is_none() {
@@ -543,6 +545,7 @@ impl eframe::App for App {
                             });
                         });
                     });
+                    ui.label(RichText::new(format!("v{VERSION}")).color(MUTED).size(12.5_f32));
                 });
             });
 
@@ -586,12 +589,16 @@ impl eframe::App for App {
 
         // ---- page
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(32, 24)))
+            .frame(egui::Frame::new().fill(BG))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
-                    Page::ToLarp => self.page_to_larp(ui, ctx),
-                    Page::ToPs5 => self.page_to_ps5(ui, ctx),
-                    Page::Options => self.page_options(ui),
+                // The page's margin is inside the scroll area, so the scroll bar runs
+                // along the window's right edge, as on a web page.
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(Margin::symmetric(32, 24)).show(ui, |ui| match self.page {
+                        Page::ToLarp => self.page_to_larp(ui, ctx),
+                        Page::ToPs5 => self.page_to_ps5(ui, ctx),
+                        Page::Options => self.page_options(ui),
+                    });
                 });
             });
     }
