@@ -107,13 +107,13 @@ Get the zip from the [Releases](../../releases) page. It holds:
 | File | What it is | VirusTotal |
 |---|---|---|
 | `patch-source-files.zip` | The changed source files; copy them over the CNF source | [Scan](https://www.virustotal.com/gui/file/e4494c258ddbb033419010d464aa2cea0e9aa0afb17d0dd97e639b2d7c4538b1?nocache=1) |
-| `VI-Save-Transfer.zip` | The save transfer app (exe, README, source) | [Scan](https://www.virustotal.com/gui/file/32dccc1a97cde4a2699e91318e4c5cc852131b74d0b30c587d05f1bd15a25a3c?nocache=1) |
+| `VI-Save-Transfer.zip` | The save transfer app (exe, README, source) | [Scan](https://www.virustotal.com/gui/file/2493b7edae4076cbcb50207e2c9228b8a4211be359ff9cfd8bd6acd52ca30058?nocache=1) |
 
 SHA-256:
 
 ```
 e4494c258ddbb033419010d464aa2cea0e9aa0afb17d0dd97e639b2d7c4538b1  patch-source-files.zip
-32dccc1a97cde4a2699e91318e4c5cc852131b74d0b30c587d05f1bd15a25a3c  VI-Save-Transfer.zip
+2493b7edae4076cbcb50207e2c9228b8a4211be359ff9cfd8bd6acd52ca30058  VI-Save-Transfer.zip
 ```
 
 The same files are in this repository as plain source:
