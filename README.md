@@ -196,6 +196,9 @@ Research and testing:
 - **@PB07#3353**: made the PS5 recordings (haptics and controller state) on
   a jailbroken PS5 (etaHEN) that the patch was checked against. The rest of
   the PS5 reference data came from the PS5 build of the game.
+- **@Insel_Affe#5675**: his [pull request](https://github.com/Chris346logo/dualsense-ps5-parity/pull/1)
+  proposed the adaptive speed limiter on R2, which led to 1.2 bringing over
+  the PS5's Adaptive Speed Limiter.
 - **LarpCity**: its DualSense support was compared against during testing.
 - **Garlic Saves**: the tool used to extract decrypted PS5 saves.
 - **[alfizari](https://github.com/alfizari/GTA-6-Save-decrypt)**: published
