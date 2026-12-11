@@ -170,7 +170,7 @@ unsafe extern "system" fn init_groups() {
     }
     let capacity = unsafe { *((manager + 0x10) as *const u32) };
     let count_before = unsafe { *((manager + 0x14) as *const u32) };
-    if count_before >= capacity.min(128) || unsafe { *((manager + 0x18) as *const usize) } == 0 {
+    if count_before >= capacity || unsafe { *((manager + 0x18) as *const usize) } == 0 {
         return;
     }
     let create: unsafe extern "system" fn(usize, *const u8, u32, u8, u8, i32) -> usize =
