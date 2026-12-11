@@ -32,7 +32,7 @@
 //! process [`release`] writes the release report to the pad itself.
 
 mod haptics;
-mod limiter;
+pub(super) mod limiter;
 mod notch;
 mod rumble;
 mod trigger;
@@ -58,7 +58,7 @@ pub(super) const SDL_PS5: c_int = 6;
 type Trigger = [u8; 11];
 
 /// The light bar while the title has set no colour, or has reset it (a
-/// type 2 effect, `scePadResetLightBar` on the PS5): off, as GTA VI on a
+/// type 2 effect, `scePadResetLightBar` on the PS5): off, as the title on a
 /// PS5 leaves it until it sets one (the player LED stays as SDL lit it).
 /// SDL lights it in the player's colour when it opens the pad; the first
 /// report puts it out.
@@ -560,7 +560,7 @@ mod tests {
     fn output_sends_changes_only() {
         let mut out = Output::default();
         let first = out.next((0, 0)).expect("the first report");
-        assert_eq!(first[..4], [0x01, 0x40, 0, 0]);
+        assert_eq!(first[..4], [0x01, 0x44, 0, 0]);
         out.delivered();
         assert!(out.next((0, 0)).is_none());
         // 0x8000 is byte 127; 0x8001 is the same byte: no new report.
