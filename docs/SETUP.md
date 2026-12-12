@@ -6,8 +6,10 @@ Xbox build of the game, but with PS5 saves and the PS5's DualSense behaviour.
 | Feature | What you get |
 |---|---|
 | **PS5 saves** | Your decrypted PS5 saves (for example, extracted with Garlic Saves) show up under Load Game |
-| **DualSense icons** | PlayStation button prompts in game |
+| **DualSense icons** | The PS5 build's own button icons in game (its icon movie, from the PS5's files), and its own DualSense picture on the Controls page |
 | **Adaptive triggers** | The PS5 build's own trigger effects, including the R2 throttle notch |
+| **Adaptive Speed Limiter** | Hold R2 at the notch and the car keeps to the road's speed limit, as on the PS5; it comes back 1.75 s after a kickdown or brake, as the PS5 does |
+| **Controller speaker** | The phone, calls and the police radio come out of the controller's speaker and your TV or speakers at the same time, as on the PS5 (USB) |
 | **Haptics** | The PS5's haptics, using the PS5 build's engine and vehicle settings |
 | **Rumble** | The PS5's motor levels (sparse in cars, spikes in crashes, none on guns) |
 | **Light bar** | Off until the game sets it (police pursuit red/blue); only the player 1 LED is lit |
@@ -109,7 +111,7 @@ an output device called **"Speakers (DualSense Wireless Controller)"** (or
 "DualSense Edge").
 
 - Set that device's volume to **100%** and make sure it is **not muted**.
-  Windows may scale the haptics with that volume.
+  Windows may scale the haptics and the controller speaker with that volume.
 - Keep your normal speakers or headphones as the **default** output, so game
   sound doesn't go to the controller.
 
@@ -125,6 +127,8 @@ prompts        PlayStation symbols: hook placed
 DualSense: trigger effects and light bar: as on the PS5 while a DualSense is connected
 DualSense: connected; the PS5 build's triggers, light bar, rumble and haptics
 DualSense: haptics: playing on "Speakers (DualSense ...)"
+DualSense: speaker: the PS5's Pad group made
+DualSense: speaker: selector 6 (phone, calls, radio) on the pad's speaker and the television, as on the PS5
 ```
 
 If the `DualSense:` lines are missing, the patch is not in the `larp.exe` you
@@ -166,6 +170,7 @@ Add any of these to `launch.ps1` the same way as in step 5:
 | `$env:LARP_DS_LOG = "1"` | Writes what is sent to the controller into play.log four times a second (for bug reports) |
 | `$env:LARP_DS_RECORD = "1"` | Records the first six minutes of haptics to `dualsense_haptics.wav` in the CNF folder (for bug reports) |
 | `$env:LARP_DS_SPEED_LIMITER = "0"` | Turns off the Adaptive Speed Limiter and the R2 notch, like switching Adaptive Speed Limiter off in the PS5's controller settings |
+| `$env:LARP_DS_SPEAKER = "0"` | Turns off only the controller speaker: phone, call and radio sounds still play on your TV or speakers, as on a PS5 whose controller has no speaker |
 
 ---
 
@@ -177,6 +182,9 @@ Add any of these to `launch.ps1` the same way as in step 5:
   version from the one this was made for (`b99f876b…`).
 - **No haptics, but triggers and rumble work:** check step 6, and that the
   controller is plugged in by USB.
+- **No phone or radio sound from the controller:** the speaker needs the same
+  USB audio as the haptics (step 6). Without it those sounds play on your TV or
+  speakers, as on a PS5 whose controller has no speaker.
 - **The light bar is blue at launch, and Create opens the map:** the patch is not
   in the build; see the log check in step 7.
 
@@ -189,8 +197,10 @@ The files in `source-files\` replace or add to the CNF source:
 | Area | Files |
 |---|---|
 | PS5 saves (`LARP_PATCH`) and the launch hooks | `apps/larp/src/run.rs` |
-| PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-loader/src/{lib,windows}.rs` |
-| DualSense (new module) | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, trigger, notch, rumble, vehicle, watch) |
+| PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-game/src/prompts/ps5-input-icons.gfx`, `crates/larp-loader/src/{lib,windows}.rs` |
+| DualSense (new module) | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, speaker, trigger, notch, limiter, rumble, vehicle, watch) |
+| Hooking helpers | `crates/larp-loader/src/detour.rs` (`jump_site`, for the speaker's routing) |
+| PS5 controller picture | `crates/larp-gpu/src/texture.rs`, `crates/larp-gpu/src/ps5-controller.bc7.zlib` |
 | DualSense hookup | `crates/larp-hle/Cargo.toml`, `crates/larp-hle/src/modules/{gameinput,d3d12x,kernel,lifecycle}.rs`, `crates/larp-hle/src/modules/gameinput/sdl.rs` |
 | Lock file | `Cargo.lock` (adds `windows` to larp-hle's dependencies) |
 

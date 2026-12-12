@@ -4,8 +4,8 @@
 
 **DualSense PS5 Parity** is a patch for the CNF fork of LARP that makes a
 DualSense behave in GTA VI exactly as it does on a PS5: adaptive triggers,
-haptics, rumble, the light bar and the touchpad. It also adds PS5 save support
-and PlayStation button icons.
+haptics, rumble, the controller speaker, the light bar and the touchpad. It also
+adds PS5 save support and the PS5 build's own button icons.
 
 **This is not a performance mod.** It changes nothing about rendering, frame
 rate or graphics. It only changes how the controller behaves, plus PS5 saves.
@@ -24,12 +24,13 @@ developer or publisher, or by Sony.
 |---|---|
 | **Adaptive triggers** | The PS5 build's own trigger effects. All 26 effects captured from a real PS5 match byte for byte |
 | **R2 throttle notch** | The bump at 70% of R2 in cars, ported from the PS5 build's vehicle code |
-| **Adaptive Speed Limiter** | Hold R2 at the notch and the car keeps to a sensible speed for the road, as on the PS5: the game's own road speed and speed control, switched on by the PS5 build's gate. Press past the notch for full throttle |
+| **Adaptive Speed Limiter** | Hold R2 at the notch and the car keeps to a sensible speed for the road, as on the PS5: the game's own road speed and speed control, switched on by the PS5 build's gate. Press past the notch for full throttle; it comes back 1.75 s after a kickdown or brake, as the PS5 does |
+| **Controller speaker** | The phone, calls and the police radio come out of the controller's speaker and your TV or speakers at the same time, as on the PS5 (USB): the PS5 build's own "Pad" audio group and routing |
 | **Haptics** | The PS5's haptics at the PS5's gain, using the PS5 build's engine and vehicle haptic settings, band-limited as the PS5 sends them |
 | **Rumble** | The PS5's motor levels: sparse in cars, spikes in crashes, none on guns |
 | **Light bar** | Off until the game sets it (police pursuit), with only the player 1 LED lit |
 | **Touchpad / Create** | Clicking the touchpad opens the map; Create does nothing in game |
-| **Button icons** | PlayStation button prompts in game |
+| **Button icons** | The PS5 build's own button icons (its `input_icons` movie, from the PS5's files) and its DualSense picture on the Controls page |
 
 ### Saves
 
@@ -74,17 +75,16 @@ and send every save you want in the same transfer.
 | Adaptive Speed Limiter | Yes | Yes (the PS5's gate, the game's own speed control) | No |
 | Haptics | PS5 gain and settings | Same | None |
 | Rumble | PS5 motor split | Same | Xbox motor split |
+| Controller speaker | Phone, calls, police radio | Same, on the controller and the TV | None |
 | Light bar | Off until the game sets it | Same | Blue |
 | Touchpad click | Map | Map | Nothing |
 | Create button | Console only | Nothing in game | Map |
-| Button icons | PlayStation | PlayStation | Xbox |
+| Button icons | PlayStation | The PS5 build's own | Xbox |
 
 ### Not done yet
 
-- **Controller speaker:** the PS5 version plays some sounds through the
-  controller's speaker. This patch doesn't yet.
-- **Bluetooth:** untested. The haptics play through the controller's USB
-  audio, so use a cable.
+- **Bluetooth:** untested. The haptics and the controller speaker play through
+  the controller's USB audio, so use a cable.
 
 ---
 
@@ -106,14 +106,16 @@ Get the zip from the [Releases](../../releases) page. It holds:
 
 | File | What it is | VirusTotal |
 |---|---|---|
-| `patch-source-files.zip` | The changed source files; copy them over the CNF source | [Scan](https://www.virustotal.com/gui/file/e4494c258ddbb033419010d464aa2cea0e9aa0afb17d0dd97e639b2d7c4538b1?nocache=1) |
-| `VI-Save-Transfer.zip` | The save transfer app (exe, README, source) | [Scan](https://www.virustotal.com/gui/file/26eb025db47981c425d7a898d253e4f0aa1a88558de1b37ba8b31edbecaa20fe?nocache=1) |
+| `patch-source-files.zip` | The changed source files; copy them over the CNF source | [Scan](https://www.virustotal.com/gui/file/af6e65289c010458ed73f51a4aa54e58cdf4507e024d03522fd1f7fb28c30e54?nocache=1) |
+| `VI-Save-Transfer-1.2.0.zip` | The save transfer app (exe, README, source) | [Scan](https://www.virustotal.com/gui/file/84652a0fad9b082797c97d44051e7bf677517f5355519f690dffad5683c633b7?nocache=1) |
+| `GTA6-Controller-Recorder.zip` | The PS5 recording payload the patch was checked against (elf, instructions, source) | [Scan](https://www.virustotal.com/gui/file/81add5be2be3d8a6540c118b430c2eadf3ea695eb61a541659d7ee42700ada72?nocache=1) |
 
 SHA-256:
 
 ```
-e4494c258ddbb033419010d464aa2cea0e9aa0afb17d0dd97e639b2d7c4538b1  patch-source-files.zip
-26eb025db47981c425d7a898d253e4f0aa1a88558de1b37ba8b31edbecaa20fe  VI-Save-Transfer.zip
+af6e65289c010458ed73f51a4aa54e58cdf4507e024d03522fd1f7fb28c30e54  patch-source-files.zip
+84652a0fad9b082797c97d44051e7bf677517f5355519f690dffad5683c633b7  VI-Save-Transfer-1.2.0.zip
+81add5be2be3d8a6540c118b430c2eadf3ea695eb61a541659d7ee42700ada72  GTA6-Controller-Recorder.zip
 ```
 
 The same files are in this repository as plain source:
@@ -153,8 +155,10 @@ The patch is a set of whole files, not a diff. What each part changes:
 | Area | Files |
 |---|---|
 | PS5 saves (`LARP_PATCH`) and the launch hooks | `apps/larp/src/run.rs` |
-| PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-loader/src/{lib,windows}.rs` |
-| DualSense module | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, trigger, notch, limiter, rumble, vehicle, watch) |
+| PlayStation icons | `crates/larp-core/src/{lib,pad}.rs`, `crates/larp-formats/src/{lib,gfx}.rs`, `crates/larp-game/Cargo.toml`, `crates/larp-game/src/{lib,prompts}.rs`, `crates/larp-game/src/prompts/{font,hook,playstation}.rs`, `crates/larp-game/src/prompts/ps5-input-icons.gfx`, `crates/larp-loader/src/{lib,windows}.rs` |
+| DualSense module | `crates/larp-hle/src/modules/gameinput/dualsense/` (mod, haptics, speaker, trigger, notch, limiter, rumble, vehicle, watch) |
+| Hooking helpers | `crates/larp-loader/src/detour.rs` (`jump_site`, for the speaker's routing) |
+| PS5 controller picture | `crates/larp-gpu/src/texture.rs`, `crates/larp-gpu/src/ps5-controller.bc7.zlib` |
 | DualSense hookup | `crates/larp-hle/Cargo.toml`, `crates/larp-hle/src/modules/{gameinput,d3d12x,kernel,lifecycle}.rs`, `crates/larp-hle/src/modules/gameinput/sdl.rs` |
 | Lock file | `Cargo.lock` |
 
@@ -165,7 +169,8 @@ captures. Two environment variables help with bug reports: `LARP_DS_LOG=1`
 logs what is sent to the controller (with the speed limiter's state and the
 road's target speed), and `LARP_DS_RECORD=1` records the haptics to a WAV
 file. `LARP_DS_SPEED_LIMITER=0` turns the Adaptive Speed Limiter and the R2
-notch off, as the PS5 menu's setting does.
+notch off, as the PS5 menu's setting does. `LARP_DS_SPEAKER=0` turns off only
+the controller speaker; those sounds still play on the TV or speakers.
 
 ---
 
@@ -181,7 +186,7 @@ Code this patch is built on or includes:
 - **[Darner](https://github.com/tyr0nsur/Darner)** (GPL-3.0-or-later): the
   PlayStation button icon code (the icon font and the icon movie hook) comes
   from Darner.
-- **@elabi666#0595's Linux port of LARP**: the icon support was ported from
+- **`@elabi666#0595`'s Linux port of LARP**: the icon support was ported from
   its prompt code.
 
 Used at runtime, not included:
@@ -193,10 +198,10 @@ Research and testing:
 
 - **DS5Dongle**: its measurement of how the DualSense samples its actuators,
   which sets the haptics' 1.5 kHz limit.
-- **@PB07#3353**: made the PS5 recordings (haptics and controller state) on
+- **`@PB07#3353`**: made the PS5 recordings (haptics, controller state and the full 1.3 controller recording) on
   a jailbroken PS5 (etaHEN) that the patch was checked against. The rest of
   the PS5 reference data came from the PS5 build of the game.
-- **@Insel_Affe#5675**: his [pull request](https://github.com/Chris346logo/dualsense-ps5-parity/pull/1)
+- **`Insel_Affe#5675`**: his [pull request](https://github.com/Chris346logo/dualsense-ps5-parity/pull/1)
   proposed the adaptive speed limiter on R2, which led to 1.2 bringing over
   the PS5's Adaptive Speed Limiter.
 - **LarpCity**: its DualSense support was compared against during testing.

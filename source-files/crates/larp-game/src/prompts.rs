@@ -4,10 +4,10 @@
 //! The title draws a control's prompt as an icon of one UI movie, picked by
 //! an icon number, and has icons for gamepad controls only. [`key_caps`]
 //! redraws that movie: each icon becomes the key that the keyboard's stand-in
-//! gamepad binds to the icon's control. [`playstation`] redraws the letters
-//! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
-//! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Prompts do not follow rebinding or a device change,
+//! gamepad binds to the icon's control. [`playstation`] hands over the PS5
+//! build's own icon movie instead. [`hook`] hands the redrawn movie to the
+//! title. The title's movie is recognised by its structure. Prompts do not
+//! follow rebinding or a device change,
 //! and the title's animated prompts keep their own pictures.
 
 use std::collections::{HashMap, HashSet};
@@ -32,7 +32,7 @@ mod playstation;
 pub enum Style {
     /// Key caps of the keys the keyboard's stand-in gamepad binds.
     KeyCaps,
-    /// A PlayStation pad's symbols, in the title's own button frames.
+    /// The PS5 build's own icons.
     PlayStation,
 }
 
@@ -49,7 +49,7 @@ impl Style {
     ) -> Result<Vec<u8>, Refusal> {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
-            Self::PlayStation => playstation::playstation(movie, glyph),
+            Self::PlayStation => playstation::playstation(movie),
         }
     }
 }

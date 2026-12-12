@@ -349,7 +349,7 @@ fn redrawn(original: Box<[u8]>) -> Option<&'static [u8]> {
                 ),
                 Style::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
-                    "prompts: PlayStation symbols drawn into the icon movie"
+                    "prompts: the PS5's icon movie in place of the title's"
                 ),
             }
             return Some(redrawn);
@@ -423,7 +423,7 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
                 tracing::info!("prompts: the title loads the icon movie with key caps");
             }
             Style::PlayStation => {
-                tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
+                tracing::info!("prompts: the title loads the PS5's icon movie");
             }
         }
     }
