@@ -27,7 +27,7 @@ developer or publisher, or by Sony.
 | **Haptics** | The PS5's haptics at the PS5's gain, using the PS5 build's engine and vehicle haptic settings, band-limited as the PS5 sends them |
 | **Rumble** | The PS5's motor levels: sparse in cars, spikes in crashes, none on guns |
 | **Light bar** | Off until the game sets it (police pursuit), with only the player 1 LED lit |
-| **Touchpad / Create** | Clicking the touchpad opens the map; Create does nothing in game |
+| **Touchpad / Create** | Clicking the touchpad opens the map; on the map, one finger pans and two fingers pinch-zoom; Create does nothing in game |
 | **Button icons** | PlayStation button prompts in game |
 
 ### Saves
@@ -35,6 +35,10 @@ developer or publisher, or by Sony.
 | Feature | What you get |
 |---|---|
 | **PS5 saves** | Decrypted PS5 saves (for example, extracted with Garlic Saves) show up under Load Game. Moved with **VI Save Transfer**, a small Windows app included in the release |
+
+The map's touchpad gestures are read from SDL's touchpad events, so they work with
+SDL owning the pad and with no HID path at all (`LARP_DS_TOUCHPAD=off/map/on/split`).
+The change is in [patches/0001-touchpad-map-gestures-over-sdl.patch](patches/0001-touchpad-map-gestures-over-sdl.patch).
 
 Everything was checked against the PS5 build's code and recordings from a
 jailbroken PS5, not tuned by feel.

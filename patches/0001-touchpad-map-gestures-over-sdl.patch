@@ -1,0 +1,484 @@
+From c218f586e8a586a5d3f72c90bc909438e5454445 Mon Sep 17 00:00:00 2001
+From: w-noah <w-noah@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:38:06 +0800
+Subject: [PATCH] Touchpad on the map from SDL's touchpad events (one-finger
+ pan, two-finger pinch)
+
+---
+ .github/workflows/fork-build.yml              |   1 +
+ crates/larp-hle/src/modules/gameinput.rs      |  46 ++++++-
+ .../src/modules/gameinput/menumouse.rs        |  54 ++++++++
+ crates/larp-hle/src/modules/gameinput/sdl.rs  | 127 +++++++++++++++++-
+ .../src/modules/gameinput/touchpad.rs         |  26 ++++
+ 5 files changed, 250 insertions(+), 4 deletions(-)
+
+diff --git a/.github/workflows/fork-build.yml b/.github/workflows/fork-build.yml
+index 93738b5..04fc490 100644
+--- a/.github/workflows/fork-build.yml
++++ b/.github/workflows/fork-build.yml
+@@ -9,6 +9,7 @@ on:
+   push:
+     branches:
+       - dualsense-parity
++      - touchpad-sdl
+     tags:
+       - 'v*'
+     paths-ignore:
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index c2585fa..413a3ac 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -328,6 +328,12 @@ trait Source: Send {
+     fn pad_is_playstation(&self, _slot: usize) -> bool {
+         false
+     }
++    /// The slot's touchpad since the last call, when it changed: the
++    /// fingers' points (normalized, right and down) and whether its click is
++    /// down. `None` where the source gives none (XInput knows no touchpad).
++    fn touchpad(&mut self, _slot: usize) -> Option<(touchpad::TouchFrame, bool)> {
++        None
++    }
+     /// Keys held down; none while the title's window lacks focus.
+     fn keys(&mut self) -> Vec<KeyState>;
+     /// What sets a pad's motor speeds on the host (slot; low frequency,
+@@ -711,6 +717,8 @@ pub struct Hub {
+     /// not set yet: [`RUMBLE_SET`], the low motor's level << 16, the high's.
+     rumble: AtomicU64,
+     state: Mutex<State>,
++    /// A gesture's state per slot: the touchpad's fingers from poll to poll.
++    touchpads: Mutex<[touchpad::TouchpadTracker; PADS]>,
+     /// A device callback returned.
+     returned: Condvar,
+ }
+@@ -749,6 +757,7 @@ impl Hub {
+                 pending: Vec::new(),
+                 running: Vec::new(),
+             }),
++            touchpads: Mutex::new(std::array::from_fn(|_| touchpad::TouchpadTracker::new())),
+             returned: Condvar::new(),
+         }));
+         // SAFETY: just allocated and never freed; nothing else sees it yet.
+@@ -808,10 +817,38 @@ impl Hub {
+         lock(&self.state)
+     }
+ 
++    /// Feeds the slots' touchpads what the source gave, and takes what the
++    /// gestures mean: the map's pan and pinch, and a virtual D-pad pulse.
++    fn touchpads(&self, touch: &[Option<(touchpad::TouchFrame, bool)>; PADS]) -> u32 {
++        let mode = touchpad::mode();
++        if mode == touchpad::TouchpadMode::Off {
++            return 0;
++        }
++        let map_open = crate::mouselook::map_active();
++        let now = Instant::now();
++        let mut trackers = lock(&self.touchpads);
++        let mut pulse = 0;
++        for (slot, touch) in touch.iter().enumerate() {
++            let Some(&(frame, clicked)) = touch.as_ref() else {
++                continue;
++            };
++            let packets = touchpad::packets_of(frame);
++            let out = trackers[slot].update(mode, &packets, clicked, map_open, false, now);
++            if out.map_pan != [0.0, 0.0] {
++                menumouse::push_touch_drag(out.map_pan[0], out.map_pan[1]);
++            }
++            if out.map_zoom != 0 {
++                menumouse::push_zoom_wheel(out.map_zoom);
++            }
++            pulse |= out.pulse_buttons;
++        }
++        pulse
++    }
++
+     /// Reads the host once; device callbacks run on the calling thread.
+     fn poll(&self) {
+         stats::poll_begins();
+-        let (pads, ps_slots, keys) = {
++        let (pads, ps_slots, keys, touch) = {
+             let asked = Instant::now();
+             let mut source = lock(&self.source);
+             let wait = asked.elapsed();
+@@ -819,8 +856,9 @@ impl Hub {
+             let ps_slots: [bool; PADS] = std::array::from_fn(|slot| source.pad_is_playstation(slot));
+             let typed = Instant::now();
+             let keys = source.keys();
++            let touch: [_; PADS] = std::array::from_fn(|slot| source.touchpad(slot));
+             stats::poll_host(wait, typed.elapsed());
+-            (pads, ps_slots, keys)
++            (pads, ps_slots, keys, touch)
+         };
+         // Native Windows HID PlayStation fallback (USB + Bluetooth, zero SDL3 required):
+         // if SDL3 didn't already open a PlayStation pad, merge native HID DualSense/DS4 input.
+@@ -857,6 +895,10 @@ impl Hub {
+         if let Some(ps) = hid_ps_pad {
+             host_pad = with_keys(host_pad, &ps);
+         }
++        let touch_pulse = self.touchpads(&touch);
++        if touch_pulse != 0 {
++            host_pad.buttons |= touch_pulse;
++        }
+         let (pad, keys) = held_at_menu(menu_input(host_pad, perf_key(keys)));
+         let events = self.state().poll(&self.devices, pad, keys);
+         stats::polled();
+diff --git a/crates/larp-hle/src/modules/gameinput/menumouse.rs b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+index 10a7e98..372cb69 100644
+--- a/crates/larp-hle/src/modules/gameinput/menumouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+@@ -59,6 +59,57 @@ static HOVER_TAKEN: AtomicU64 = AtomicU64::new(0);
+ static MAP_CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
+ static ZOOM_WHEEL: AtomicI32 = AtomicI32::new(0);
+ static DRAG: Mutex<Option<DragStep>> = Mutex::new(None);
++/// The client area's size in pixels, as last seen: a touchpad's pan is
++/// normalized and the map's drag counts pixels.
++static CLIENT: Mutex<(i32, i32)> = Mutex::new((1920, 1080));
++/// Where a touchpad's pan has taken the map's cursor (normalized), apart
++/// from the mouse's.
++static TOUCH_X: AtomicU32 = AtomicU32::new(0x3f00_0000);
++static TOUCH_Y: AtomicU32 = AtomicU32::new(0x3f00_0000);
++
++/// A touchpad's pan on the map: `dx` and `dy` as fractions of the client
++/// area's width and height, the way the map's own drag takes them. A step
++/// the map has not taken yet holds this one's total.
++pub fn push_touch_drag(dx: f32, dy: f32) {
++    if dx == 0.0 && dy == 0.0 {
++        return;
++    }
++    let (width, height) = *lock(&CLIENT);
++    let prev = [
++        f32::from_bits(TOUCH_X.load(Ordering::Relaxed)),
++        f32::from_bits(TOUCH_Y.load(Ordering::Relaxed)),
++    ];
++    let cur = [
++        (prev[0] + dx).clamp(0.0, 1.0),
++        (prev[1] + dy).clamp(0.0, 1.0),
++    ];
++    TOUCH_X.store(cur[0].to_bits(), Ordering::Relaxed);
++    TOUCH_Y.store(cur[1].to_bits(), Ordering::Relaxed);
++    let mut drag = lock(&DRAG);
++    match drag.as_mut() {
++        Some(step) => {
++            step.cur_norm = cur;
++            step.dx_px += (dx * width as f32).round() as i32;
++            step.dy_px += (dy * height as f32).round() as i32;
++        }
++        None => {
++            *drag = Some(DragStep {
++                prev_norm: prev,
++                cur_norm: cur,
++                dx_px: (dx * width as f32).round() as i32,
++                dy_px: (dy * height as f32).round() as i32,
++            });
++        }
++    }
++}
++
++/// A touchpad's pinch on the map, in `WM_MOUSEWHEEL` units (120 a notch):
++/// added to what the map takes.
++pub fn push_zoom_wheel(units: i32) {
++    if units != 0 {
++        ZOOM_WHEEL.fetch_add(units, Ordering::Relaxed);
++    }
++}
+ 
+ fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
+     m.lock().unwrap_or_else(|e| e.into_inner())
+@@ -240,6 +291,9 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
+     }
+     let at = ((lparam & 0xffff) as u16 as i16 as i32, ((lparam >> 16) & 0xffff) as u16 as i16 as i32);
+     let size = client(hwnd);
++    if let Some(size) = size {
++        *lock(&CLIENT) = size;
++    }
+     let norm = size.map_or_else(cursor_norm, |s| norm_at(at.0, at.1, s));
+     let place = |norm: [f32; 2]| {
+         let moved = cursor_norm() != norm;
+diff --git a/crates/larp-hle/src/modules/gameinput/sdl.rs b/crates/larp-hle/src/modules/gameinput/sdl.rs
+index d0433f1..7e15c3b 100644
+--- a/crates/larp-hle/src/modules/gameinput/sdl.rs
++++ b/crates/larp-hle/src/modules/gameinput/sdl.rs
+@@ -38,6 +38,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
+ use super::{
+     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
+     RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, dualsense, host, lock,
++    touchpad,
+ };
+ 
+ /// The thread's period. XInput is read at each poll (`super::POLL`, 8 ms);
+@@ -89,6 +90,58 @@ const DUALSENSE_VIEW: c_int = 20;
+ /// `SDL_GamepadAxis`: left x and y, right x and y, left and right trigger.
+ const AXES: usize = 6;
+ 
++/// `SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN`, `_MOTION`, `_UP` (`SDL_events.h`, SDL
++/// 3.2): a finger put on the touchpad, moved on it, lifted off it.
++const TOUCHPAD_DOWN: u32 = 0x656;
++const TOUCHPAD_MOTION: u32 = 0x657;
++const TOUCHPAD_UP: u32 = 0x658;
++
++/// `SDL_Event`: 56 bytes up to SDL 3.4, 128 after; the room is the larger
++/// one, and SDL writes its own layout into it.
++#[repr(C, align(8))]
++struct Event([u8; 128]);
++
++impl Event {
++    /// The union's first field, `type`.
++    fn kind(&self) -> u32 {
++        u32::from_ne_bytes(self.0[..4].try_into().unwrap_or_default())
++    }
++
++    /// `SDL_GamepadTouchpadEvent`'s `which`: the pad's instance id.
++    fn which(&self) -> u32 {
++        u32::from_ne_bytes(self.0[16..20].try_into().unwrap_or_default())
++    }
++
++    /// Its `finger`, 0 or 1 on a DualSense's one touchpad.
++    fn finger(&self) -> usize {
++        usize::try_from(u32::from_ne_bytes(self.0[24..28].try_into().unwrap_or_default()))
++            .unwrap_or(0)
++            .min(1)
++    }
++
++    /// Its `x` and `y`, normalized: right and down.
++    fn position(&self) -> (f32, f32) {
++        (
++            f32::from_ne_bytes(self.0[28..32].try_into().unwrap_or_default()),
++            f32::from_ne_bytes(self.0[32..36].try_into().unwrap_or_default()),
++        )
++    }
++}
++
++/// The fingers SDL last gave on a slot's touchpad, normalized.
++#[derive(Clone, Copy, Default)]
++struct TouchState {
++    points: [Option<(f32, f32)>; 2],
++}
++
++/// A pad's touchpad as SDL last gave it, and a count of its changes.
++#[derive(Clone, Copy, Default)]
++struct Touch {
++    frame: touchpad::TouchFrame,
++    clicked: bool,
++    seq: u32,
++}
++
+ /// SDL's hints for a process that is not SDL's app, set before it starts
+ /// (`SDL_hints.h`).
+ const HINTS: [(&CStr, &CStr); 3] = [
+@@ -137,6 +190,7 @@ api! {
+     free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
+     set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
+     set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
++    poll_event: c"SDL_PollEvent" => unsafe extern "C" fn(*mut Event) -> bool,
+     update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
+     get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
+     open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
+@@ -240,12 +294,16 @@ struct Shared {
+     /// The motor speeds the title asked for last per slot (low, high) that
+     /// the thread has not sent yet.
+     rumble: Mutex<[Option<(u16, u16)>; PADS]>,
++    /// Per slot, the touchpad as SDL last gave it.
++    touch: Mutex<[Option<Touch>; PADS]>,
+ }
+ 
+ /// The source: SDL's pads, the keyboard as with XInput.
+ pub(super) struct Sdl {
+     shared: Arc<Shared>,
+     packets: Packets,
++    /// Per slot, the touch change last taken.
++    touch_seq: [u32; PADS],
+ }
+ 
+ impl Source for Sdl {
+@@ -264,6 +322,17 @@ impl Source for Sdl {
+         lock(&self.shared.pads)[slot].as_ref().is_some_and(|pad| pad.ps5)
+     }
+ 
++    /// The pad's touchpad since the last call: the fingers' points, and
++    /// whether its click is down.
++    fn touchpad(&mut self, slot: usize) -> Option<(touchpad::TouchFrame, bool)> {
++        let touch = (*lock(&self.shared.touch))[slot]?;
++        if touch.seq == self.touch_seq[slot] {
++            return None;
++        }
++        self.touch_seq[slot] = touch.seq;
++        Some((touch.frame, touch.clicked))
++    }
++
+     fn keys(&mut self) -> Vec<KeyState> {
+         host::keys()
+     }
+@@ -281,6 +350,7 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
+     let shared = Arc::new(Shared {
+         pads: Mutex::new([None; PADS]),
+         rumble: Mutex::new([None; PADS]),
++        touch: Mutex::new([None; PADS]),
+     });
+     // Unbuffered: a thread that starts after the wait gave up finds no one
+     // to tell, and stops SDL.
+@@ -296,6 +366,7 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
+             Ok(Box::new(Sdl {
+                 shared,
+                 packets: Packets::default(),
++                touch_seq: [0; PADS],
+             }))
+         }
+         Ok(Err(why)) => Err(why),
+@@ -323,9 +394,9 @@ fn sdl() -> Result<(Api, String), String> {
+             (api.quit)();
+             return Err(format!("SDL's gamepads did not start: {why}"));
+         }
+-        // Nothing reads SDL's events here: the state is read from the pads.
++        // The pads' state is polled; touchpad points come only as events.
+         (api.set_joystick_events_enabled)(false);
+-        (api.set_gamepad_events_enabled)(false);
++        (api.set_gamepad_events_enabled)(true);
+     }
+     // SAFETY: as above.
+     let version = unsafe { (api.get_version)() };
+@@ -364,6 +435,8 @@ struct DualSense {
+ struct Raw {
+     buttons: u32,
+     axes: [i16; AXES],
++    /// A DualSense's touchpad click (`SDL_GAMEPAD_BUTTON_TOUCHPAD`).
++    click: bool,
+ }
+ 
+ impl Raw {
+@@ -384,6 +457,7 @@ impl Raw {
+                     .filter(|&&(b, _)| (api.get_gamepad_button)(gamepad, button(b)))
+                     .fold(0, |all, (_, bit)| all | bit),
+                 axes: std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int)),
++                click: dualsense && (api.get_gamepad_button)(gamepad, DUALSENSE_VIEW),
+             }
+         }
+     }
+@@ -435,6 +509,8 @@ struct Thread<'a> {
+     rumble_refused: bool,
+     /// SDL refused a DualSense report (said once).
+     effect_refused: bool,
++    /// Per slot, the fingers last given on its touchpad.
++    touch: [TouchState; PADS],
+ }
+ 
+ /// The thread that owns SDL: starts it, tells `ready` how it went, then
+@@ -455,6 +531,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
+         refused: Vec::new(),
+         rumble_refused: false,
+         effect_refused: false,
++        touch: [TouchState::default(); PADS],
+     };
+     // The first poll sees the pads there are.
+     thread.tick();
+@@ -471,6 +548,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
+ impl Thread<'_> {
+     fn tick(&mut self) {
+         pump();
++        self.touchpad_events();
+         // SAFETY: SDL's call, on its thread.
+         unsafe { (self.api.update_gamepads)() };
+         self.plug();
+@@ -478,6 +556,48 @@ impl Thread<'_> {
+         self.rumble();
+     }
+ 
++    /// Takes SDL's touchpad events: each finger's point on its pad's
++    /// touchpad, into the slot the pad is in, and hands the frame on.
++    fn touchpad_events(&mut self) {
++        loop {
++            // SAFETY: room for a message, and SDL's call on its own thread;
++            // an event taken is read and dropped.
++            let mut event = Event([0; 128]);
++            if !unsafe { (self.api.poll_event)(&mut event) } {
++                return;
++            }
++            let kind = event.kind();
++            if !matches!(kind, TOUCHPAD_DOWN | TOUCHPAD_MOTION | TOUCHPAD_UP) {
++                continue;
++            }
++            let which = event.which();
++            let Some(slot) = self
++                .pads
++                .iter()
++                .position(|pad| pad.as_ref().is_some_and(|pad| pad.id == which))
++            else {
++                continue;
++            };
++            let finger = event.finger();
++            match kind {
++                TOUCHPAD_UP => self.touch[slot].points[finger] = None,
++                _ => self.touch[slot].points[finger] = Some(event.position()),
++            }
++            self.publish_touch(slot);
++        }
++    }
++
++    /// The slot's fingers as a frame, for the hub to read.
++    fn publish_touch(&mut self, slot: usize) {
++        let clicked = self.pads[slot]
++            .as_ref()
++            .is_some_and(|pad| pad.raw.click);
++        let frame = touchpad::frame_from_sdl(self.touch[slot].points);
++        let mut touch = lock(&self.shared.touch);
++        let seq = touch[slot].map_or(1, |touch| touch.seq.wrapping_add(1));
++        touch[slot] = Some(Touch { frame, clicked, seq });
++    }
++
+     /// Closes the pads that went, opens those that came.
+     fn plug(&mut self) {
+         let Some(listed) = self.api.gamepads() else {
+@@ -498,6 +618,8 @@ impl Thread<'_> {
+             // SAFETY: an open gamepad, closed once.
+             unsafe { (self.api.close_gamepad)(pad.gamepad) };
+             self.pads[slot] = None;
++            self.touch[slot] = TouchState::default();
++            lock(&self.shared.touch)[slot] = None;
+             lock(&self.shared.pads)[slot] = None;
+         }
+         self.refused.retain(|id| listed.contains(id));
+@@ -533,6 +655,7 @@ impl Thread<'_> {
+                 dualsense,
+             });
+             self.changes[slot] = self.changes[slot].wrapping_add(1);
++            self.publish_touch(slot);
+             lock(&self.shared.pads)[slot] = Some(Snapshot {
+                 state: raw.state(),
+                 down: raw.down(),
+diff --git a/crates/larp-hle/src/modules/gameinput/touchpad.rs b/crates/larp-hle/src/modules/gameinput/touchpad.rs
+index 423b952..ab29eeb 100644
+--- a/crates/larp-hle/src/modules/gameinput/touchpad.rs
++++ b/crates/larp-hle/src/modules/gameinput/touchpad.rs
+@@ -171,6 +171,32 @@ fn decode_pair(raw: &[u8], width: u16, height: u16) -> TouchFrame {
+     }
+ }
+ 
++/// A frame from SDL's touchpad points (normalized, right and down), at the
++/// DualSense's own resolution.
++pub(super) fn frame_from_sdl(points: [Option<(f32, f32)>; 2]) -> TouchFrame {
++    const WIDTH: u16 = 1920;
++    const HEIGHT: u16 = 1080;
++    let point = |point: Option<(f32, f32)>, id: u8| {
++        point.map(|(x, y)| TouchPoint {
++            id,
++            x: (x.clamp(0.0, 1.0) * f32::from(WIDTH - 1)).round() as u16,
++            y: (y.clamp(0.0, 1.0) * f32::from(HEIGHT - 1)).round() as u16,
++        })
++    };
++    TouchFrame {
++        width: WIDTH,
++        height: HEIGHT,
++        points: [point(points[0], 0), point(points[1], 1)],
++    }
++}
++
++/// A batch of the one frame SDL gives per change.
++pub(super) fn packets_of(frame: TouchFrame) -> TouchPackets {
++    let mut packets = TouchPackets::default();
++    packets.push(frame);
++    packets
++}
++
+ /// Decodes capacitive touchpad frames from a Sony HID input report.
+ /// Returns an empty batch for short Bluetooth reports or truncated buffers.
+ pub(super) fn parse_report(pad: Sony, report: &[u8], bluetooth: bool) -> TouchPackets {
+-- 
+2.34.1
+
